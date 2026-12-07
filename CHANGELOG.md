@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - Documentation moved from Sphinx to [MkDocs NG](https://mkdocs-ng.org) with mkdocs-ng-material and mkdocstrings (`docs` extra; ReadTheDocs builds with warnings as errors)
-- The walkthrough notebook is replaced by Markdown tutorials (basic usage, mineral recalculations, mineral plots, bulk rock, mass balance, compositional data, PetroDB); `scripts/render_tutorials.py` writes their outputs and figures, and `tests/test_tutorials.py` fails on stale outputs
+- The walkthrough notebook is replaced by Markdown tutorials (basic usage, mineral recalculations, mineral plots, bulk rock, mass balance, compositional data, PetroDB)
 - pre-commit hooks updated (pre-commit-hooks v6.0.0, ruff-pre-commit v0.17.6)
 
 ## [0.2.4] - 2026-11-10
