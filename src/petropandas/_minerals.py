@@ -98,8 +98,8 @@ class Mineral:
         """Compute raw element APFU with valence splits and ion-named columns.
 
         This is the internal APFU calculation before site allocation.
-        Use :meth:`apfu` for site-filtered APFU or
-        :meth:`site_allocations` for full site details.
+        Use `apfu` for site-filtered APFU or
+        `site_allocations` for full site details.
 
         Args:
             df: DataFrame with oxide columns.
@@ -328,7 +328,7 @@ Grt = Garnet()
 class GarnetFe3(Garnet):
     """Garnet with Fe³⁺/Cr³⁺ end-members — 12 oxygens, 8 cations.
 
-    Extends :class:`Garnet` with Andradite and Uvarovite via the matrix
+    Extends `Garnet` with Andradite and Uvarovite via the matrix
     inversion method (Walters 2022, Locock 2008).
 
     End-members: Pyrope, Almandine, Spessartine, Grossular,

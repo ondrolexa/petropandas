@@ -854,3 +854,50 @@ def garnet_profile():
         }
     )
     return gp
+
+
+# ---------------------------------------------------------------------------
+# Mass-transfer validation datasets (published tables, see petropandas.data)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def grant1986() -> pd.DataFrame:
+    """Grant (1986) migmatite: paleosome, melanosome, leucosome."""
+    from petropandas.data import grant1986
+
+    return grant1986.set_index("Label")
+
+
+@pytest.fixture()
+def wepawaug() -> pd.DataFrame:
+    """Ague & van Haren (1996) Table 2 marbles (unaltered / altered)."""
+    from petropandas.data import ague_vanharen1996
+
+    return ague_vanharen1996.set_index("Label")
+
+
+@pytest.fixture()
+def bralorne() -> pd.DataFrame:
+    """Leitch & Day (1990) Bralorne samples (duplicate labels removed)."""
+    from petropandas.data import leitch_day1990
+
+    return leitch_day1990.drop_duplicates("Label").set_index("Label")
+
+
+@pytest.fixture()
+def rouergue() -> pd.DataFrame:
+    """Potdevin (1993) Rouergue gabbro: undeformed vs mylonite."""
+    from petropandas.data import potdevin1993
+
+    return potdevin1993.set_index("Label")
+
+
+@pytest.fixture()
+def mhgi() -> pd.DataFrame:
+    """Egozcue & Pawlowsky-Glahn (2019) MHGI data (non-geological CoDa)."""
+    from pathlib import Path
+
+    return pd.read_csv(
+        Path(__file__).parent / "data" / "egozcue2019_mhgi.csv"
+    ).set_index("year")

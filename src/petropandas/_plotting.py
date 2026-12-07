@@ -626,7 +626,6 @@ class TernaryPlot(BasePlot):
         ax.scatter(x, y, label=label, **style)
 
     def _apply_axis_labels(self, ax: Axes) -> None:
-        ax.set_aspect("equal")
         ax.axis("off")
         if self.title:
             ax.set_title(self.title, pad=self._TITLE_PAD)
@@ -656,9 +655,14 @@ class TernaryPlot(BasePlot):
         ax.plot(
             [*xs, xs[0]], [*ys, ys[0]], color="black", lw=1, zorder=3, clip_on=False
         )
+        width, height = max(xs) - min(xs), max(ys) - min(ys)
         ax.set_xlim(min(xs), max(xs))
         ax.set_ylim(min(ys), max(ys))
-        return max(max(xs) - min(xs), max(ys) - min(ys))
+        # Box aspect = data height/width gives equal x/y scaling (an undistorted
+        # triangle) and, unlike set_aspect("equal"), leaves constrained_layout
+        # room for the legend.
+        ax.set_box_aspect(height / width)
+        return max(width, height)
 
     def _draw_ticks_and_gridlines(
         self,
@@ -1109,3 +1113,411 @@ class ProfilePlot(BasePlot):
                 # Keep the side containing the first-seen column primary.
                 best_group_b = group_b if columns[0] in group_a else group_a
         return best_group_b
+
+
+# ---------------------------------------------------------------------------
+# Mass-transfer plots (isocon, gain/loss, Gresens composition-volume)
+# ---------------------------------------------------------------------------
+
+
+def _expand_samples(
+    result: Any, sample: Any, label: str | None, suffix: str = ""
+) -> list[tuple[Any, str]]:
+    """(sample, legend label) pairs for one `add()` of a mass-transfer result."""
+    samples = [sample] if sample is not None else list(result.altered.index)
+    for s in samples:
+        if s not in result.altered.index:
+            msg = f"Sample {s!r} not found in the result"
+            raise ValueError(msg)
+    if label is not None:
+        if len(samples) == 1:
+            return [(samples[0], label)]
+        return [(s, f"{label}: {s}") for s in samples]
+    return [(s, f"{s}{suffix}") for s in samples]
+
+
+class IsoconPlot(BasePlot):
+    """Isocon diagram (Grant 1986): C^A against C^O with the isocon through 0.
+
+    Add one or more `IsoconResult` objects (e.g. the same samples in
+    different reference frames) with `add()`. Immobile components are drawn
+    as filled squares and mobile ones as open circles, so the two differ by
+    shape, not by colour alone. Components plot above the isocon when gained
+    and below it when lost.
+    """
+
+    def __init__(
+        self,
+        *,
+        scale: dict[str, float] | None = None,
+        components: list[str] | None = None,
+        labels: bool = True,
+        mass_line: bool = True,
+        volume_line: bool = True,
+        xlabel: str | None = None,
+        ylabel: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Configure an isocon diagram.
+
+        Args:
+            scale: Per-component factors applied to both axes to spread the
+                points out, e.g. ``{"Zr": 0.01, "TiO2": 10}``. For display
+                only: the isocon slope is always fitted on unscaled data.
+                Scaled components are labelled with their factor.
+            components: Components to plot (default: all with C^O > 0).
+            labels: Annotate each point with its component name.
+            mass_line: Draw the constant-mass reference line (slope 1).
+            volume_line: Draw the constant-volume reference line
+                (slope rho^O/rho^A) when both densities are known.
+            xlabel: X-axis label. Default ``"C^O (original)"``.
+            ylabel: Y-axis label. Default ``"C^A (altered)"``.
+            **kwargs: Forwarded to ``BasePlot.__init__``.
+        """
+        super().__init__(**kwargs)
+        self.scale = scale or {}
+        self.components = components
+        self.labels = labels
+        self.mass_line = mass_line
+        self.volume_line = volume_line
+        self.xlabel = xlabel or r"$C^O$ (original)"
+        self.ylabel = ylabel or r"$C^A$ (altered)"
+
+    def add(  # type: ignore[override]
+        self,
+        result: Any,
+        *,
+        sample: Any = None,
+        label: str | None = None,
+        **style: Any,
+    ) -> None:
+        """Register an `IsoconResult`.
+
+        Args:
+            result: Result of `df.bulk.isocon()`.
+            sample: Altered sample to plot; ``None`` adds every sample.
+            label: Legend entry. Default ``"<sample> (<frame>)"``.
+            **style: Forwarded to ``Axes.scatter`` (e.g. ``color``).
+        """
+        for s, lab in _expand_samples(result, sample, label, f" ({result.frame})"):
+            self._groups.append(((result, s), lab, style))
+
+    def render(self) -> tuple[Figure, Axes]:
+        """Build the figure; see `BasePlot.render`."""
+        fig, ax = super().render()
+        # constrained_layout needs a second pass to settle around a fixed
+        # box aspect; without it an outside legend can be clipped.
+        fig.draw_without_rendering()
+        return fig, ax
+
+    def _prepare_axes(self, ax: Axes) -> None:
+        self._index = 0
+        self._vmax = 0.0
+        self._lines: list[tuple[float, str, str | None, str]] = []
+        self._labelled: set[str] = set()
+
+    def _plot_group(
+        self, ax: Axes, data: Any, *, label: str | None, **style: Any
+    ) -> None:
+        result, sample = data
+        style = dict(style)
+        color = style.pop("color", f"C{self._index}")
+        self._index += 1
+        comps = self.components or [c for c in result.ref.index if result.ref[c] > 0]
+        factors = pd.Series({c: float(self.scale.get(c, 1.0)) for c in comps})
+        x = result.ref[comps] * factors
+        y = result.altered.loc[sample, comps] * factors
+        imm = np.array([c in result.immobile for c in comps])
+        ax.scatter(
+            x[~imm], y[~imm], marker="o", facecolors="none", edgecolors=color, **style
+        )
+        if imm.any():
+            ax.scatter(x[imm], y[imm], marker="s", color=color, **style)
+        if self.labels:
+            for c in comps:
+                if c in self._labelled:
+                    continue
+                self._labelled.add(c)
+                text = c if factors[c] == 1 else f"{c}×{factors[c]:g}"
+                ax.annotate(
+                    text,
+                    (x[c], y[c]),
+                    xytext=(3, 3),
+                    textcoords="offset points",
+                    fontsize=8,
+                )
+        self._vmax = max(self._vmax, float(np.nanmax([x.max(), y.max()])))
+        self._lines.append((float(result.slope[sample]), color, label, "-"))
+        if (
+            self.volume_line
+            and result.frame != "volume"
+            and result.ref_density is not None
+            and result.density is not None
+        ):
+            rho_slope = result.ref_density / float(result.density[sample])
+            self._lines.append((rho_slope, color, None, ":"))
+
+    def _apply_axis_labels(self, ax: Axes) -> None:
+        lim = 1.05 * self._vmax if self._vmax > 0 else 1.0
+        volume_labelled = False
+        for slope, color, label, ls in self._lines:
+            if ls == ":" and not volume_labelled:
+                label, volume_labelled = "constant volume", True
+            ax.plot([0, lim], [0, slope * lim], color=color, ls=ls, lw=1, label=label)
+        if self.mass_line:
+            ax.plot(
+                [0, lim], [0, lim], color="0.5", ls="--", lw=0.8, label="constant mass"
+            )
+        ax.set_xlim(0, lim)
+        ax.set_ylim(0, lim)
+        # Equal limits + square box = equal scaling, and unlike
+        # set_aspect("equal") it leaves constrained_layout room for the legend.
+        ax.set_box_aspect(1)
+        ax.set_xlabel(self.xlabel)
+        ax.set_ylabel(self.ylabel)
+
+    def _finalize_legend(self, ax: Axes) -> None:
+        if self.legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, **self.legend_kwargs})
+
+
+class GainLossPlot(BasePlot):
+    """Bar chart of gains and losses per component from an `IsoconResult`.
+
+    Bars show dC/C^O in % (``relative=True``) or dC per 100 g of protolith.
+    Each bar carries its signed value, so the reading does not depend on
+    colour; immobile components are marked with a diamond at zero.
+    """
+
+    def __init__(
+        self,
+        *,
+        relative: bool = True,
+        components: list[str] | None = None,
+        sort: str | list[str] | None = None,
+        symlog: bool = False,
+        value_labels: bool = True,
+        ylabel: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Configure a gain/loss bar chart.
+
+        Args:
+            relative: Plot dC/C^O in % (default) or absolute dC.
+            components: Components to plot (default: all with C^O > 0).
+            sort: ``None`` keeps column order, ``"value"`` sorts by the
+                first group's values, a list gives an explicit order.
+            symlog: Symmetric-log y-axis, for changes spanning orders of
+                magnitude.
+            value_labels: Write the signed value on each bar.
+            ylabel: Y-axis label (default depends on *relative*).
+            **kwargs: Forwarded to ``BasePlot.__init__``.
+        """
+        super().__init__(**kwargs)
+        self.relative = relative
+        self.components = components
+        self.sort = sort
+        self.symlog = symlog
+        self.value_labels = value_labels
+        self.ylabel = ylabel or (
+            r"$\Delta C / C^O$ (%)" if relative else r"$\Delta C$ (per 100 g protolith)"
+        )
+
+    def add(  # type: ignore[override]
+        self,
+        result: Any,
+        *,
+        sample: Any = None,
+        label: str | None = None,
+        **style: Any,
+    ) -> None:
+        """Register an `IsoconResult`.
+
+        Args:
+            result: Result of `df.bulk.isocon()`.
+            sample: Altered sample to plot; ``None`` adds every sample.
+            label: Legend entry. Default ``"<sample> (<frame>)"``.
+            **style: Forwarded to ``Axes.bar`` (e.g. ``color``).
+        """
+        for s, lab in _expand_samples(result, sample, label, f" ({result.frame})"):
+            self._groups.append(((result, s), lab, style))
+
+    def _values(self, result: Any, sample: Any) -> pd.Series:
+        if self.relative:
+            return 100.0 * result.rel.loc[sample]
+        return result.dC.loc[sample]
+
+    def _prepare_axes(self, ax: Axes) -> None:
+        self._index = 0
+        self._immobile_labelled = False
+        if not self._groups:
+            self._comps: list[str] = []
+            return
+        first, sample = self._groups[0][0]
+        comps = self.components or [c for c in first.ref.index if first.ref[c] > 0]
+        if self.sort == "value":
+            comps = list(self._values(first, sample)[comps].sort_values().index)
+        elif isinstance(self.sort, list):
+            comps = list(self.sort)
+        self._comps = comps
+
+    def _plot_group(
+        self, ax: Axes, data: Any, *, label: str | None, **style: Any
+    ) -> None:
+        result, sample = data
+        n = len(self._groups)
+        width = 0.8 / n
+        pos = np.arange(len(self._comps)) + (self._index - (n - 1) / 2) * width
+        style = dict(style)
+        color = style.pop("color", f"C{self._index}")
+        self._index += 1
+        vals = self._values(result, sample).reindex(self._comps)
+        bars = ax.bar(pos, vals.fillna(0), width, color=color, label=label, **style)
+        if self.value_labels:
+            fmt = "{:+.0f}" if self.relative else "{:+.3g}"
+            texts = [
+                "" if pd.isna(v) or c in result.immobile else fmt.format(v)
+                for c, v in vals.items()
+            ]
+            ax.bar_label(bars, labels=texts, fontsize=7, padding=2)
+        imm = [i for i, c in enumerate(self._comps) if c in result.immobile]
+        if imm:
+            ax.scatter(
+                pos[imm],
+                np.zeros(len(imm)),
+                marker="D",
+                color="k",
+                zorder=3,
+                label=None if self._immobile_labelled else "immobile",
+            )
+            self._immobile_labelled = True
+
+    def _apply_axis_labels(self, ax: Axes) -> None:
+        ax.axhline(0, color="k", lw=0.8)
+        ax.set_xticks(np.arange(len(self._comps)))
+        ax.set_xticklabels(self._comps, rotation=45, ha="right")
+        ax.set_ylabel(self.ylabel)
+        if self.symlog:
+            ax.set_yscale("symlog", linthresh=10.0 if self.relative else 1.0)
+        ax.margins(y=0.12)
+
+    def _finalize_legend(self, ax: Axes) -> None:
+        if self.legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, **self.legend_kwargs})
+
+
+class GresensPlot(BasePlot):
+    """Composition-volume diagram (Gresens 1967, Fig. 4; Potdevin 1993).
+
+    One line per component: its gain (+) or loss (-) x_n against the volume
+    factor f_v = V^A/V^O. A component is immobile where its line crosses
+    zero, so immobile candidates that cross near the same f_v identify the
+    reference frame.
+    """
+
+    def __init__(
+        self,
+        *,
+        fv: tuple[float, float] = (0.5, 2.0),
+        n: int = 200,
+        relative: bool = False,
+        immobile: list[str] | None = None,
+        components: list[str] | None = None,
+        xlabel: str | None = None,
+        ylabel: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Configure a composition-volume diagram.
+
+        Args:
+            fv: Range of volume factors ``(min, max)``.
+            n: Number of f_v points per line.
+            relative: Plot x_n / C^O instead of x_n (g/100 g protolith).
+            immobile: Immobile candidates: drawn thicker, and the f_v range
+                where they cross zero is shaded.
+            components: Components to plot (default: all with C^O > 0).
+            xlabel: X-axis label.
+            ylabel: Y-axis label (default depends on *relative*).
+            **kwargs: Forwarded to ``BasePlot.__init__``.
+        """
+        super().__init__(**kwargs)
+        self.fv = fv
+        self.n = n
+        self.relative = relative
+        self.immobile = list(immobile or [])
+        self.components = components
+        self.xlabel = xlabel or r"$f_v = V^A/V^O$"
+        self.ylabel = ylabel or (
+            r"$x_n / C^O$" if relative else r"$x_n$ (g/100 g protolith)"
+        )
+
+    def add(  # type: ignore[override]
+        self,
+        result: Any,
+        *,
+        sample: Any = None,
+        label: str | None = None,
+        **style: Any,
+    ) -> None:
+        """Register a `GresensResult`.
+
+        Args:
+            result: Result of `df.bulk.gresens()`.
+            sample: Altered sample to plot (default: the first one).
+            label: Name for this sample; shown in the legend when several
+                samples are added (they differ by line style).
+            **style: Forwarded to ``Axes.plot``.
+        """
+        if sample is None:
+            sample = result.altered.index[0]
+        (pair,) = _expand_samples(result, sample, label)
+        self._groups.append(((result, pair[0]), pair[1], style))
+
+    def _prepare_axes(self, ax: Axes) -> None:
+        self._index = 0
+
+    def _plot_group(
+        self, ax: Axes, data: Any, *, label: str | None, **style: Any
+    ) -> None:
+        result, sample = data
+        group = self._index
+        self._index += 1
+        ls = ["-", "--", ":", "-."][group % 4]
+        comps = self.components or [c for c in result.ref.index if result.ref[c] > 0]
+        fvs = np.linspace(self.fv[0], self.fv[1], self.n)
+        rho = float(result.density[sample]) / result.ref_density
+        cmap = plt.get_cmap("tab20")
+        for j, c in enumerate(comps):
+            co, ca = float(result.ref[c]), float(result.altered.loc[sample, c])
+            y = fvs * rho * ca - co
+            if self.relative:
+                y = y / co
+            is_imm = c in self.immobile
+            ax.plot(
+                fvs,
+                y,
+                color=cmap(j % 20),
+                ls=ls,
+                lw=2.2 if is_imm else 1.0,
+                label=(f"{c} (immobile)" if is_imm else c) if group == 0 else None,
+                **style,
+            )
+        if len(self._groups) > 1:
+            ax.plot([], [], color="k", ls=ls, label=label)
+        cand = [c for c in self.immobile if c in result.fv_at_zero.columns]
+        if cand:
+            fv0 = result.fv_at_zero.loc[sample, cand].dropna()
+            if len(fv0) > 1:
+                ax.axvspan(fv0.min(), fv0.max(), color="0.88", zorder=0)
+            elif len(fv0) == 1:
+                ax.axvline(float(fv0.iloc[0]), color="0.6", lw=0.8, zorder=0)
+
+    def _apply_axis_labels(self, ax: Axes) -> None:
+        ax.axhline(0, color="k", lw=0.8)
+        ax.set_xlim(*self.fv)
+        ax.set_xlabel(self.xlabel)
+        ax.set_ylabel(self.ylabel)
+
+    def _finalize_legend(self, ax: Axes) -> None:
+        if self.legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, "fontsize": 8, **self.legend_kwargs})

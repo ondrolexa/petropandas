@@ -88,3 +88,9 @@ ipython_config.py
 Thumbs.db
 .vscode/
 .idea/
+
+# ==========================================
+# Documentation builds
+# ==========================================
+site/
+docs/_build/

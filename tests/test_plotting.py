@@ -259,6 +259,22 @@ def test_ternary_render_returns_figure_and_axes(ternary_rendered):
     assert ax is not None
 
 
+@pytest.mark.parametrize(
+    "limits",
+    [{}, {"llim": (35, 100), "tlim": (15, 50)}],
+    ids=["full", "clipped"],
+)
+def test_ternary_equal_scaling(garnet_groups, limits):
+    """One data unit spans the same pixels on x and y: the triangle is undistorted."""
+    t = TernaryPlot("Prp", "Sps", "Grs", **limits)
+    t.add(garnet_groups[0], label="Garnet")
+    fig, ax = t.render()
+    fig.draw_without_rendering()
+    (x0, y0), (x1, y1) = ax.transData.transform([(0, 0), (1, 1)])
+    plt.close(fig)
+    assert (x1 - x0) == pytest.approx(y1 - y0, rel=1e-3)
+
+
 def test_ternary_uses_constrained_layout(ternary_rendered):
     fig, _ = ternary_rendered
     assert fig.get_constrained_layout() is True
@@ -784,3 +800,76 @@ def test_axis_ticks_match_verified_positions():
     assert ticks[0.0] == (0.577, 0.0)
     assert ticks[20.0] == (0.462, 0.2)
     assert ticks[100.0] == (0.0, 1.0)
+
+
+# --- Mass-transfer plots ---
+
+
+@pytest.fixture
+def grant_isocon(grant1986):
+    return grant1986.bulk.isocon("paleosome", frame="immobile", immobile=["Fe2O3"])
+
+
+def test_isocon_plot_renders_points_lines_and_legend(grant_isocon):
+    fig, ax = grant_isocon.plot(sample="melanosome", scale={"SiO2": 0.25}).render()
+    # mobile (open circles) + immobile (filled squares)
+    assert len(ax.collections) == 2
+    labels = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert labels == ["melanosome (immobile)", "constant mass"]
+    assert ax.get_xlim() == ax.get_ylim()
+    assert any(t.get_text() == "SiO2×0.25" for t in ax.texts)
+    plt.close(fig)
+
+
+def test_isocon_plot_legend_not_clipped(grant_isocon):
+    fig, ax = grant_isocon.plot().render()
+    fig.canvas.draw()
+    assert ax.get_legend().get_window_extent().x1 <= fig.bbox.x1
+    plt.close(fig)
+
+
+def test_isocon_plot_volume_line_with_densities(grant1986):
+    df = grant1986.assign(rho=[2.7, 2.9, 2.6])
+    r = df.bulk.isocon("paleosome", frame="immobile", immobile=["Fe2O3"], density="rho")
+    fig, ax = r.plot(sample="melanosome").render()
+    labels = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert "constant volume" in labels
+    plt.close(fig)
+
+
+def test_isocon_plot_all_samples(grant_isocon):
+    from petropandas import IsoconPlot
+
+    p = IsoconPlot()
+    p.add(grant_isocon)
+    assert len(p._groups) == 2
+    with pytest.raises(ValueError, match="not found"):
+        p.add(grant_isocon, sample="nope")
+
+
+def test_gainloss_plot(grant_isocon):
+    fig, ax = grant_isocon.barplot(sample="melanosome", sort="value").render()
+    ticks = [t.get_text() for t in ax.get_xticklabels()]
+    assert ticks[0] == "SiO2"  # largest loss first
+    heights = [p.get_height() for p in ax.patches]
+    assert min(heights) == pytest.approx(100 * grant_isocon.rel.loc["melanosome"].min())
+    labels = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert "immobile" in labels
+    plt.close(fig)
+
+
+def test_gainloss_plot_absolute_symlog(grant_isocon):
+    fig, ax = grant_isocon.barplot(relative=False, symlog=True).render()
+    assert ax.get_yscale() == "symlog"
+    assert len(ax.patches) == 2 * 10
+    plt.close(fig)
+
+
+def test_gresens_plot(rouergue):
+    g = rouergue.bulk.gresens("undeformed", density="density_rel")
+    fig, ax = g.plot(immobile=["Al2O3", "TiO2", "Zr"], relative=True).render()
+    n_comps = int((g.ref > 0).sum())
+    assert len(ax.get_lines()) == n_comps + 1  # + zero line
+    assert len(ax.patches) == 1  # shaded immobile f_v range
+    assert ax.get_xlim() == (0.5, 2.0)
+    plt.close(fig)

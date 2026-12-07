@@ -469,7 +469,7 @@ def from_apfu(
 ) -> pd.DataFrame:
     """Convert APFU back to oxide wt%.
 
-    Reverses :func:`to_apfu` by mapping each ion to its standard oxide,
+    Reverses [`to_apfu`][petropandas._calc.to_apfu] by mapping each ion to its standard oxide,
     computing proportional moles, normalising to *n_oxygens* or
     *n_cations*, and converting to weight percent.
 
@@ -978,7 +978,7 @@ def split_valence(
     """Split a total-element column into low/high charge APFU.
 
     Args:
-        apfu: APFU DataFrame with ion-named columns from :func:`to_apfu`.
+        apfu: APFU DataFrame with ion-named columns from [`to_apfu`][petropandas._calc.to_apfu].
         element: Element to split (``"Fe"``, ``"Mn"``, or ``"Ti"``).
         method: Algorithm — ``"droop"`` (Droop 1987) or ``"schumacher"``
             (Schumacher 1991).
@@ -1045,7 +1045,7 @@ def oxidize_moles(df: pd.DataFrame, o_excess: float | pd.Series) -> pd.DataFrame
 
     If both ``FeO`` and ``Fe2O3`` columns already exist the input is
     returned unchanged (idempotent, same behaviour as
-    :func:`split_valence`).
+    [`split_valence`][petropandas._calc.split_valence]).
 
     Args:
         df: Molar-proportions DataFrame containing an ``FeO`` column.
@@ -2284,7 +2284,7 @@ def cipw_norm_simple(df: pd.DataFrame) -> pd.DataFrame:
     """Compute CIPW normative mineralogy — simple version.
 
     This is the original simplified CIPW implementation kept for backward
-    compatibility.  For the GCDkit-faithful norm, use :func:`cipw_norm`.
+    compatibility.  For the GCDkit-faithful norm, use [`cipw_norm`][petropandas._calc.cipw_norm].
 
     At minimum requires SiO₂, Al₂O₃, Fe₂O₃, FeO, MgO, CaO, Na₂O,
     K₂O.  Optional: TiO₂, MnO, P₂O₅, Cr₂O₃, SO₃.  Missing oxides

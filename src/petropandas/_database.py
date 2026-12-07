@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import quote
 
 import pandas as pd
 import requests
@@ -94,7 +95,7 @@ def _fetch_concurrently(
 
     Returns:
         Results in the same order as *items*, with items that raised
-        :class:`APIError` omitted.
+        [`APIError`][petropandas._database.APIError] omitted.
     """
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [pool.submit(getter, item) for item in items]
@@ -105,6 +106,17 @@ def _fetch_concurrently(
             except APIError:
                 continue
     return results
+
+
+def _path_segment(value: str) -> str:
+    """Encode a name or label for use as one segment of a URL path.
+
+    Raises:
+        ValueError: If *value* contains ``/``, which the server cannot match.
+    """
+    if "/" in value:
+        raise ValueError(f"Cannot search for {value!r}: '/' is not supported")
+    return quote(value, safe="")
 
 
 def _read_dotenv(path: Path) -> dict[str, str]:
@@ -188,7 +200,7 @@ class _PetroAPI:
             in the current working directory.
         timeout: Request timeout in seconds.
         read_only: If True (default), block any POST/PUT/DELETE request with
-            :class:`ReadOnlyError` before it reaches the network. Authentication
+            [`ReadOnlyError`][petropandas._database.ReadOnlyError] before it reaches the network. Authentication
             (login/re-login) is unaffected.
 
     Raises:
@@ -293,13 +305,27 @@ class _PetroAPI:
     ) -> Any:
         """Validate a response and return its JSON body.
 
+        Returns None for ``204 No Content``, the server's reply to a delete.
+
         Raises:
             APIError: If the response is not successful.
         """
+        status, url = response.status_code, response.url
+        if status == 204:
+            return None
+        try:
+            body = response.json()
+        except requests.JSONDecodeError:
+            text = response.text.strip()[:200] or "<empty body>"
+            msg = f"{default_msg}: non-JSON response (HTTP {status}) from {url}: {text}"
+            logger.error("API error: %s", msg)
+            raise APIError(msg) from None
         if response.ok:
-            return response.json()
-        detail = response.json().get("detail", default_msg)
-        logger.error("API error: %s (status %s)", detail, response.status_code)
+            return body
+        detail = (
+            body.get("detail", default_msg) if isinstance(body, dict) else default_msg
+        )
+        logger.error("API error: %s (status %s, %s)", detail, status, url)
         raise APIError(detail)
 
 
@@ -321,7 +347,7 @@ class PetroDB:
             in the current working directory.
         timeout: Request timeout in seconds.
         read_only: If True (default), any create/update/delete call raises
-            :class:`ReadOnlyError` instead of reaching the network. Pass
+            [`ReadOnlyError`][petropandas._database.ReadOnlyError] instead of reaching the network. Pass
             ``read_only=False`` to allow database mutations.
 
     Raises:
@@ -374,7 +400,7 @@ class PetroDB:
             name: If given, search for a project by name.
 
         Returns:
-            A single :class:`Project` if *name* is given, otherwise a list.
+            A single [`Project`][petropandas._database.Project] if *name* is given, otherwise a list.
 
         Raises:
             APIError: If no matching project was found.
@@ -383,7 +409,8 @@ class PetroDB:
             return Project(
                 self._db,
                 project=self._check(
-                    self._db.get(f"/search/project/{name}"), "Project not found"
+                    self._db.get(f"/search/project/{_path_segment(name)}"),
+                    "Project not found",
                 ),
             )
         return [
@@ -399,7 +426,7 @@ class PetroDB:
             description: Optional description.
 
         Returns:
-            The created :class:`Project`.
+            The created [`Project`][petropandas._database.Project].
 
         Raises:
             APIError: If creation failed.
@@ -445,11 +472,9 @@ class _Entity:
     def _check(self, response: requests.Response, default_msg: str) -> Any:
         return self._db._check(response, default_msg)
 
-    def delete(self) -> dict:
+    def delete(self) -> None:
         """Delete this entity."""
-        return self._check(
-            self._db.delete(self._url), f"{self._resource_name} not deleted"
-        )
+        self._check(self._db.delete(self._url), f"{self._resource_name} not deleted")
 
     def update(self) -> dict:
         """Update this entity in the database."""
@@ -504,14 +529,16 @@ class Project(_Entity):
             name: If given, search for a sample by name.
 
         Returns:
-            A single :class:`Sample` if *name* is given, otherwise a list.
+            A single [`Sample`][petropandas._database.Sample] if *name* is given, otherwise a list.
         """
         if name is not None:
             return Sample(
                 self._db,
                 self._project_id,
                 sample=self._check(
-                    self._db.get(f"/search/sample/{self._project_id}/{name}"),
+                    self._db.get(
+                        f"/search/sample/{self._project_id}/{_path_segment(name)}"
+                    ),
                     "Sample not found",
                 ),
             )
@@ -806,7 +833,8 @@ class Sample(_Entity):
         if label is not None:
             data = self._check(
                 self._db.get(
-                    f"/search/profile/{self._project_id}/{self._sample_id}/{label}"
+                    f"/search/profile/{self._project_id}/{self._sample_id}"
+                    f"/{_path_segment(label)}"
                 ),
                 "Profile not found",
             )
@@ -834,7 +862,7 @@ class Sample(_Entity):
             if mineral is None or p.get("mineral") == mineral
         ]
 
-    def create_profile(self, label: str, mineral: str | None = None) -> Profile:
+    def create_profile(self, label: str, mineral: str) -> Profile:
         """Create a new profile in this sample."""
         return Profile(
             self._db,
@@ -1175,10 +1203,11 @@ class Records:
         """Convert records to a DataFrame.
 
         Keyword arguments ``col=val`` filter rows where *col* equals *val*.
-        Only columns listed in :attr:`cols` are available for filtering.
+        Only columns listed in `cols` are available for filtering.
 
         Returns:
-            DataFrame sorted by index.
+            DataFrame sorted by record ID (profile spots: by profile, then by
+            position on the profile).
         """
         res = pd.DataFrame(
             {k: v.data["values"] for k, v in self.records.items()}
@@ -1189,7 +1218,10 @@ class Records:
         for col, val in kwargs.items():
             if col in self.cols:
                 res = res[res[col] == val]
-        return res.sort_index().copy()
+        return self._sort(res).copy()
+
+    def _sort(self, res: pd.DataFrame) -> pd.DataFrame:
+        return res.sort_index()
 
 
 class SpotRecords(Records):
@@ -1223,3 +1255,10 @@ class ProfileSpotRecords(Records):
 
     def __repr__(self) -> str:
         return f"{len(self.records)} profile spots"
+
+    def _sort(self, res: pd.DataFrame) -> pd.DataFrame:
+        def position(key: int) -> tuple[int, int]:
+            spot = self.records[key]
+            return spot._profile_id, spot.index
+
+        return res.loc[sorted(res.index, key=position)]

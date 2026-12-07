@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.5] - Unreleased
+
+### Added
+- Mass balance in `df.bulk`: `isocon(ref, *, frame, ...)` (Grant 1986) returns an `IsoconResult` (slope, gains/losses, mass and volume change; `frame` is required); `gresens(ref, *, density, ref_density)` (Gresens 1967) returns a `GresensResult` with `x(fv)`, `fv_at_zero` and Leitch & Day (1990) `log_fv()`
+- Compositional data analysis on `df.oxides`, `df.moles`, `df.cations` (APFU) and `df.bulk`: `closure()`, `power()`, `perturb()`, `perturb_diff()`, `clr()`, `alr()`, `ilr(sbp=None, basis="pivot"|"helmert")`, `balance()`, `centre()`, `aitchison_distance()`, `variation_matrix()`, `total_variance()`, `amalgamate()`, `subcomposition()`; inverses `clr_inv`, `alr_inv`, `ilr_inv` (reads parts and basis from `attrs`) and `sbp_contrast`, `pivot_sbp`, `helmert_sbp`
+- Per-part units in `df.bulk` (wt%, ppm, ppb, ppt and aliases): inferred (oxides wt%, elements ppm), set with `units=` / `set_units()`, read from headers such as `"Rb_ppm"`; `part_units()`, `to_units()`
+- Zeros, detection limits and missing values: `missing_summary()`, `censored()` (`CensoredData` with `obs`/`bdl`/`sz`/`mar` status per cell) and `replace_zeros(method=...)` with `"mult"` (multiplicative), `"lognormal"`, `"lrem"` (log-ratio EM; `variance="truncated"` removes the published method's downward bias) and `"lrda"` (log-ratio data augmentation); the model-based methods also impute missing values (`missing="impute"`). Detection limits come from `dl=`, `"<x"` cells or negative codes and are converted with their parts
+- Multiple imputation: `multiple_imputation(m, rng=...)` returns *m* completed data sets; `rubin_pool()` combines per-set results by Rubin's rules (`PooledEstimate` with total variance, degrees of freedom and relative increase in variance)
+- Input cleaning reads censored strings (`"<0.01"`, `"bdl"`, `"n.d."`) as 0 and missing tokens (`"n.a."`, `"-"`) as missing instead of failing
+- `petropandas.io`: readers for commercial-lab geochemistry reports, `read_bureau_veritas()` (alias `read_acme()`, CSV) and `read_actlabs()` (`.xlsx` and legacy `.xls`, all header-block layouts). They return the client samples (QC rows skipped) indexed by `Sample`, keep below-detection cells as `"<dl"` strings, suffix every column of a secondary package (a method that re-reports an analyte of an earlier one, e.g. aqua regia AQ200 or Actlabs TD-MS) with the method code (`Ni_AQ200`, `Al_TD-MS`), and record units, detection limits, methods and report metadata in `attrs` (`petro_part_units`, `petro_dl`, `petro_methods`, `petro_source`). Example reports in `petropandas.data.reports`
+- `petropandas.io.read_epma(path, sheet=0)` reads microprobe analyses from Excel (e.g. JEOL summary sheets): finds the header row by its oxide names, skips preambles of any length, blank rows, page breaks and the statistics footer (`Minimum` … `No. of data`), strips column names and text cells, keeps `Group`/`Sample`/quantity in `attrs["petro_source"]`; `sheet=None` stacks all sheets with a `Sheet` column
+- `df.bulk.use_method(method, analytes=None)` switches which lab method supplies an analyte: the method's suffixed columns take the plain names and the displaced ones get their method suffix (`Ni` <-> `Ni_AQ200`), with units, detection limits and methods in `attrs` following their columns
+- `df.bulk.censored()` / `replace_zeros()` (and the other censored-data methods) use detection limits stored in `attrs["petro_dl"]` when no `dl=` is given; `to_units()` rescales them, and `df.bulk` results keep them
+- Plots: `IsoconPlot`, `GainLossPlot`, `GresensPlot` (also via `IsoconResult.plot()`/`.barplot()` and `GresensResult.plot()`)
+- Datasets `grant1986`, `leitch_day1990`, `potdevin1993`, `riverin_hodgson1980`, `ague_vanharen1996` in `petropandas.data`, transcribed from the cited publications
+
+### Fixed
+- `PetroDB` `delete()` no longer raises after a successful delete (the server answers `204` with no body); it returns `None`
+- `PetroDB` profile spots are ordered by their position on the profile, not by database ID
+- `PetroDB` searches by name or label encode `?` and `#`; a `/` raises `ValueError`
+- `Sample.create_profile()` requires `mineral`, as the database does
+- `PetroDB` raises `APIError` with the HTTP status, URL and start of the body when the server answers with something other than JSON, instead of a `JSONDecodeError`
+- `TernaryPlot` drew a distorted triangle (stretched to a square box since 0.2.4); its axes box now follows the triangle's own height/width, so x and y are scaled equally for full and clipped triangles
+
+### Changed
+- Documentation moved from Sphinx to [MkDocs NG](https://mkdocs-ng.org) with mkdocs-ng-material and mkdocstrings (`docs` extra; ReadTheDocs builds with warnings as errors)
+- The walkthrough notebook is replaced by Markdown tutorials (basic usage, mineral recalculations, mineral plots, bulk rock, mass balance, compositional data, PetroDB); `scripts/render_tutorials.py` writes their outputs and figures, and `tests/test_tutorials.py` fails on stale outputs
+- pre-commit hooks updated (pre-commit-hooks v6.0.0, ruff-pre-commit v0.17.6)
+
 ## [0.2.4] - 2026-11-10
 
 ### Added

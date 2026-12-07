@@ -29,14 +29,13 @@ Issues = "https://github.com/ondrolexa/petropandas/issues"
 lab = ["jupyterlab"]
 tests = ["pytest", "pytest-cov"]
 docs = [
-    "sphinx>=7.0",
-    "shibuya",
-    "sphinx-copybutton",
-    "sphinx-design",
-    "nbsphinx",
-    "pandoc",
-    "ipykernel",
-    "pygments-styles",
+    # MkDocs NG: the maintained MkDocs 1.x fork (https://mkdocs-ng.org). Plugins
+    # declare upstream mkdocs/mkdocs-material; the NG import hooks take
+    # precedence, and [tool.uv] below keeps upstream mkdocs out entirely
+    "mkdocs-ng>=1.11,<2",
+    "mkdocs-ng-material>=9.8",
+    "mkdocstrings[python]>=0.29",
+    "pymdown-extensions",
 ]
 
 [dependency-groups]
@@ -48,6 +47,15 @@ path = "src/petropandas/__init__.py"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# MkDocs NG replaces upstream mkdocs, which plugins still list as a dependency
+# (https://mkdocs-ng.org/user-guide/migrating/)
+override-dependencies = ["mkdocs; sys_platform == 'never'"]
+
+[tool.ruff]
+# docs code blocks are hand-aligned examples, not package code (as in apsg)
+extend-exclude = ["docs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

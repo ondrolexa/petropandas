@@ -52,7 +52,7 @@ class Phase(Mineral, ABC):
     analysis, columns named as `periodictable` ion strings (e.g. "Fe{2+}").
 
     Subclasses inherit the oxide-wt%-to-APFU conversion, site allocation, and
-    stoichiometry-check machinery from :class:`~petropandas._minerals.Mineral`
+    stoichiometry-check machinery from [`Mineral`][petropandas._minerals.Mineral]
     (``n_oxygens``, ``ideal_cations``, ``valence_splits``, ``site_definitions``,
     ``analytical_total_range`` must be set as class attributes alongside
     ``sites``/``end_member_names``), so a ``Phase`` instance is usable directly
@@ -134,9 +134,9 @@ class Phase(Mineral, ABC):
         units: str = "wt%",
         order_parameters: OrderParameters | None = None,
     ) -> pd.DataFrame:
-        """Compute end-member proportions as percentages via :meth:`proportions`.
+        """Compute end-member proportions as percentages via `proportions`.
 
-        Overrides :meth:`Mineral.end_members`: rather than the flat
+        Overrides [`Mineral.end_members`][petropandas._minerals.Mineral.end_members]: rather than the flat
         THERMOCALC-token evaluator, this delegates to the axfile-native
         ``site_fractions`` -> ``variables`` -> ``end_member_proportions``
         pipeline, which already returns proportions summing to 1.
@@ -145,7 +145,7 @@ class Phase(Mineral, ABC):
             df: DataFrame with oxide columns.
             units: Current units (``"wt%"`` or ``"moles"``).
             order_parameters: Order-disorder variables not recoverable from
-                bulk composition (see :func:`resolve_order_parameters`).
+                bulk composition (see `resolve_order_parameters`).
 
         Returns:
             DataFrame of end-member percentages.

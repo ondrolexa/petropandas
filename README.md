@@ -3,7 +3,9 @@
 [![Python testing](https://github.com/ondrolexa/petropandas/actions/workflows/testing.yml/badge.svg)](https://github.com/ondrolexa/petropandas/actions/workflows/testing.yml)
 [![codecov](https://codecov.io/gh/ondrolexa/petropandas/graph/badge.svg)](https://codecov.io/gh/ondrolexa/petropandas)
 
-A pandas-accessor library for processing electron microprobe (EMPA) mineral analyses — convert oxide wt% to APFU, compute structural formulas, estimate Fe³⁺/Fe²⁺, calculate end-members, validate stoichiometry, and produce publication-ready plots.
+A pandas-accessor library for processing electron microprobe (EMPA) mineral analyses — convert oxide wt% to APFU, compute structural formulas, estimate Fe³⁺/Fe²⁺, calculate end-members, validate stoichiometry, evaluate metasomatic mass transfer (isocon, Gresens, compositional data analysis), and produce publication-ready plots.
+
+Documentation: <https://petropandas.readthedocs.io>
 
 ## Install
 
@@ -19,7 +21,7 @@ uv sync --extra tests  # running the test suite
 uv sync --extra docs   # building the documentation
 ```
 
-Contributors should instead run `uv sync --dev`, which installs all of the above plus `ruff` and `pre-commit`.
+Contributors should instead run `uv sync --dev`, which installs all of the above plus `ruff` and `pre-commit`. Preview the documentation with `uv run mkdocs serve`; after editing a tutorial in `docs/tutorials/`, regenerate its outputs and figures with `uv run python scripts/render_tutorials.py`.
 
 On Linux, `pandas`' clipboard I/O (`pandas.read_clipboard()` / `DataFrame.to_clipboard()`) needs a system-level clipboard utility — install `xclip` or `xsel` via your system package manager (e.g. `sudo apt install xclip`).
 
@@ -207,6 +209,12 @@ Chains work seamlessly: `df.oxides().moles().oxides()` roundtrips back to wt%.
 | `df.bulk.TCbulk(*, system, ...)` | THERMOCALC bulk script output |
 | `df.bulk.Perplexbulk(*, system, ...)` | PerpleX thermodynamic component list output |
 | `df.bulk.MAGEMin(*, db, ...)` | MAGEMin bulk input file output (`db`: `ig`, `igd`, `igad`, `mp`, `mpe`, `mb`, `mbe`, `um`, `ume`, `mtl`, `all`, `sb11`, `sb21`, `sb24`) |
+| `df.bulk.isocon(ref, *, frame, immobile=None, ...)` | Grant (1986) isocon mass balance → `IsoconResult` (slope, `dC`, `rel`, mass/volume change, `.plot()`, `.barplot()`); `frame` is required |
+| `df.bulk.gresens(ref, *, density, ref_density=None)` | Gresens (1967) composition-volume relation → `GresensResult` (`x(fv)`, `fv_at_zero`, `log_fv()`, `.plot()`) |
+| `df.bulk.closure()` / `clr()` / `alr(ref_part)` / `ilr(sbp=None)` | Closure and log-ratio transforms (ppm element columns scaled to wt%); inverses `clr_inv`, `alr_inv`, `ilr_inv` |
+| `df.bulk.centre(*, groupby=None)` | Compositional centre (Aitchison mean) |
+| `df.bulk.perturb(other)` / `perturb_diff(other)` / `aitchison_distance(other)` | Aitchison-geometry operations against a reference composition |
+| `df.bulk.variation_matrix()` / `total_variance(*, convention)` | Compositional dispersion; `convention` is `"sum"` or `"mean"` |
 
 ### Series accessor (`series.mineral`)
 
@@ -218,12 +226,37 @@ Chains work seamlessly: `df.oxides().moles().oxides()` roundtrips back to wt%.
 | `series.mineral.to_mole()` | Convert one column to moles |
 | `series.mineral.to_cation(n_oxygens, total_oxygens)` | Convert one column to APFU |
 
+## Mass balance
+
+Gains and losses during metasomatic alteration, against an original rock (`ref`) in an
+explicit reference frame. Every row is an altered sample; a multi-row `ref` (a suite)
+is averaged with the compositional centre, not the arithmetic mean.
+
+```python
+from petropandas.data import grant1986
+
+df = grant1986.set_index("Label")
+r = df.bulk.isocon("paleosome", frame="immobile", immobile=["Fe2O3"])
+r.summary()  # slope 1.955, mass change, frame
+r.rel  # relative change dC/C^O per component
+r.plot(sample="melanosome", scale={"SiO2": 0.25}).show()
+r.barplot(sample="melanosome", sort="value").show()
+```
+
+Frames are `"mass"`, `"volume"` (needs `density` and `ref_density`), `"immobile"` or
+`"slope"`. `df.bulk.gresens()` gives the Gresens composition-volume diagram, and the
+CoDa methods (`clr`, `alr`, `ilr`, `centre`, …) work on the same frames. The example
+datasets `grant1986`, `leitch_day1990`, `potdevin1993`, `riverin_hodgson1980` and
+`ague_vanharen1996` (in `petropandas.data`) are transcribed from the cited
+publications.
+
 ## Plotting
 
-Three plot classes are available for visualising microprobe and end-member data:
+Six plot classes are available for visualising microprobe, end-member and mass-balance data:
 
 ```python
 from petropandas import ScatterPlot, TernaryPlot, ProfilePlot
+from petropandas import IsoconPlot, GainLossPlot, GresensPlot
 ```
 
 ### ScatterPlot
@@ -257,7 +290,21 @@ s.add(profile_df, label="Profile 1")
 fig, ax = s.render()
 ```
 
-All three inherit from `BasePlot` and share `add()`, `render()`, `show()`, and `savefig()` methods.
+### IsoconPlot, GainLossPlot, GresensPlot
+
+Mass-balance plots take an `IsoconResult` / `GresensResult` instead of a DataFrame:
+isocon diagram (C^A vs C^O, immobile components as filled squares, constant-mass and
+constant-volume reference lines, per-component `scale`), gain/loss bar chart, and
+Gresens composition-volume diagram.
+
+```python
+p = IsoconPlot(scale={"Zr": 0.01})
+p.add(r_immobile, sample="Core")
+p.add(r_volume, sample="Core")  # overlay another reference frame
+fig, ax = p.render()
+```
+
+All six inherit from `BasePlot` and share `add()`, `render()`, `show()`, and `savefig()` methods.
 
 ## Configuration
 
@@ -322,4 +369,4 @@ Inapplicable criteria are dropped (all-NaN columns removed).
   variable it's exported under); `repr(mineral)` returns
   `f"{name}[{abbreviation}] cations={ideal_cations} n_oxygens={n_oxygens}"`
   (e.g. `"Garnet[Grt] cations=8 n_oxygens=12"`)
-- Internal modules are underscore-prefixed (`_calc.py`, `_core.py`, `_minerals.py`, `_plotting.py`)
+- Internal modules are underscore-prefixed (`_calc.py`, `_core.py`, `_minerals.py`, `_masstransfer.py`, `_plotting.py`)

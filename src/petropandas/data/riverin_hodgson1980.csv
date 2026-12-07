@@ -1,0 +1,18 @@
+Label,unit,facies,SiO2,Al2O3,FeO,CaO,MgO,K2O,Na2O,TiO2,P2O5,H2O,density,n
+Amulet Andesite Fresh,Amulet Andesite,Fresh,55.70,16.92,8.75,6.05,5.08,0.68,4.62,1.48,0.23,0.49,2.83,5
+Amulet Andesite Weakly altered,Amulet Andesite,Weakly altered,56.48,16.96,8.84,2.69,6.67,1.14,3.80,1.45,0.20,1.80,2.80,9
+Amulet Andesite Spotted,Amulet Andesite,Spotted,53.17,18.68,8.56,1.88,8.35,2.55,2.47,1.38,0.17,2.83,2.78,2
+QFP Fresh,QFP,Fresh,76.56,12.08,2.22,1.10,1.18,2.30,3.64,0.29,0.03,0.61,2.66,9
+QFP Weakly altered,QFP,Weakly altered,76.23,12.06,2.62,0.64,1.92,2.96,1.68,0.28,0.03,1.57,2.72,6
+QFP Spotted,QFP,Spotted,76.96,12.01,3.21,0.28,1.97,2.60,0.75,0.27,0.02,1.94,2.71,12
+QFP Giant spots,QFP,Giant spots,74.47,11.41,5.54,0.39,2.74,2.39,0.59,0.26,0.03,2.20,2.74,17
+QFP Silicified,QFP,Silicified,77.84,9.84,5.54,0.30,2.54,1.03,0.55,0.20,0.01,2.15,2.69,5
+QFP Core,QFP,Core,68.36,10.68,10.80,0.42,4.99,0.39,0.64,0.25,0.05,3.42,2.75,10
+Millenbach Andesite Fresh,Millenbach Andesite,Fresh,58.50,14.98,8.39,4.18,6.23,1.76,4.10,1.40,0.19,0.27,2.79,11
+Millenbach Andesite Spotted,Millenbach Andesite,Spotted,57.53,15.46,11.49,1.38,5.25,2.56,1.25,1.32,0.18,3.60,2.83,4
+Millenbach Andesite Silicified,Millenbach Andesite,Silicified,61.01,13.00,12.20,0.57,6.43,0.63,0.94,1.18,0.11,3.93,2.82,5
+Millenbach Andesite Core,Millenbach Andesite,Core,58.32,13.56,13.38,0.64,7.27,0.55,1.01,1.15,0.13,4.00,2.84,5
+Amulet Rhyolite Fresh,Amulet Rhyolite,Fresh,65.64,14.08,6.71,1.40,3.31,2.33,4.10,1.25,0.28,0.94,2.73,2
+Amulet Rhyolite Spotted,Amulet Rhyolite,Spotted,62.00,15.16,9.09,0.69,5.48,1.81,1.12,0.93,0.23,3.48,2.77,9
+Amulet Rhyolite Silicified,Amulet Rhyolite,Silicified,69.91,12.25,7.50,0.32,3.88,1.78,0.55,0.83,0.17,2.84,2.76,2
+Amulet Rhyolite Core,Amulet Rhyolite,Core,62.78,12.35,13.75,0.59,4.92,0.37,0.46,0.73,0.10,3.95,2.78,1

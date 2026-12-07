@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
+from typing import Literal
 
 import pandas as pd
 
-from petropandas import _calc
+from petropandas import _calc, _censored, _units
+from petropandas import _masstransfer as _mt
+from petropandas._coda import _CodaMixin, _numeric, _Parts
 from petropandas._config import ppconfig
 from petropandas._core import ALIASES
 from petropandas._core import _formula_cols as _core_formula_cols
@@ -105,15 +108,44 @@ def _needs_cleanup(obj: pd.DataFrame) -> bool:
     return "petro_units" not in obj.attrs
 
 
-def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
-    """Strip whitespace, apply ALIASES, fill NaN, clip negatives on formula columns."""
+def _rename_columns(df: pd.DataFrame, *, parse_units: bool = False) -> pd.DataFrame:
+    """Strip whitespace from headers, split unit suffixes, apply ALIASES.
+
+    With *parse_units*, headers such as ``"Rb_ppm"`` or ``"Au [ppb]"`` are
+    renamed to the bare part name and the unit is recorded in
+    ``attrs["petro_part_units"]`` (used by ``df.bulk``).
+    """
     work = df.copy()
     work.columns = [str(c).strip() for c in work.columns]
+    if parse_units:
+        work = _units.parse_unit_headers(work)
     work = work.rename(columns=ALIASES)
+    for key in _units.PER_COLUMN_ATTRS:
+        stored = work.attrs.get(key)
+        if stored:
+            work.attrs[key] = {ALIASES.get(k, k): v for k, v in stored.items()}
+    return work
+
+
+def _clean_values(df: pd.DataFrame) -> pd.DataFrame:
+    """Formula columns as numbers: censored strings and NaN -> 0, negatives -> 0."""
+    work = df.copy()
     formula_cols = _core_formula_cols(work)
     if formula_cols:
+        for col in formula_cols:
+            if not pd.api.types.is_numeric_dtype(work[col]):
+                work[col] = _censored.to_numeric(work[col])
         work[formula_cols] = work[formula_cols].fillna(0).clip(lower=0)
     return work
+
+
+def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Strip whitespace, apply ALIASES, fill NaN, clip negatives on formula columns.
+
+    Censored cells written as strings (``"<0.01"``, ``"bdl"``) become 0, the
+    value of an absent component in the mineral and oxide calculations.
+    """
+    return _clean_values(_rename_columns(df))
 
 
 def _reframe_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
@@ -130,10 +162,21 @@ class _CleaningAccessor:
     Cleans raw user data (strip column names, apply ``ALIASES``, fill/clip
     formula columns) on first access; DataFrames that already carry
     ``petro_units`` are assumed already clean and are just copied.
+
+    The renamed but otherwise untouched input is kept as ``_raw``, so that
+    censored-data handling can still tell missing values, ``"<dl"`` strings
+    and negative codes apart after cleaning has turned them into zeros.
     """
 
+    _parse_unit_headers = False
+
     def __init__(self, obj: pd.DataFrame) -> None:
-        self._obj = _clean_df(obj) if _needs_cleanup(obj) else obj.copy()
+        if _needs_cleanup(obj):
+            self._raw = _rename_columns(obj, parse_units=self._parse_unit_headers)
+            self._obj = _clean_values(self._raw)
+        else:
+            self._raw = obj
+            self._obj = obj.copy()
 
     def _units(self) -> str:
         return self._obj.attrs.get("petro_units", "wt%")
@@ -527,7 +570,7 @@ class MineralAccessor(_CleaningAccessor):
         Returns:
             Series with the same index as the input: the mean of the
             ``cation_deviation``, ``site_vacancies``, and
-            ``leftover_cations`` scores from :meth:`check_stoichiometry`
+            ``leftover_cations`` scores from `check_stoichiometry`
             (each 0-1, so the mean is too).
         """
         df = self._obj
@@ -555,13 +598,40 @@ class MineralAccessor(_CleaningAccessor):
 # ---------------------------------------------------------------------------
 
 
+def _raw_parts(
+    accessor: _CleaningAccessor, cols: list[str], scale: pd.Series | None
+) -> tuple[pd.DataFrame | None, pd.Series | None]:
+    """Raw cells of *cols* and their scale to the accessor's parts, if known."""
+    if scale is None or any(c not in accessor._raw.columns for c in cols):
+        return None, None
+    return accessor._raw[cols], scale
+
+
 @pd.api.extensions.register_dataframe_accessor("oxides")
-class OxidesAccessor(_BaseAccessor):
+class OxidesAccessor(_CodaMixin, _BaseAccessor):
     """Callable accessor (``df.oxides``).
 
     ``df.oxides()`` returns a copy of the DataFrame containing only
-    recognised oxide columns, converted to wt% if necessary.
+    recognised oxide columns, converted to wt% if necessary. The
+    compositional-data methods (``clr()``, ``centre()``, ...) work on these
+    oxide wt% values.
     """
+
+    def _coda_parts(self, columns: Sequence[str] | None, units: object) -> _Parts:
+        self._bulk_only(columns, units, "oxides")
+        data = self()
+        cols = list(data.columns)
+        ones = pd.Series(1.0, index=cols)
+        source = self._units()
+        scale = (
+            ones
+            if source == "wt%"
+            else _calc.molecular_weights(cols)
+            if source == "moles"
+            else None
+        )
+        raw, raw_scale = _raw_parts(self, cols, scale)
+        return _Parts(data, ones, "wt%", data, raw, raw_scale)
 
     def __call__(self) -> pd.DataFrame:
         """Return a copy with only recognised oxide columns in wt%."""
@@ -675,12 +745,29 @@ class OxidesAccessor(_BaseAccessor):
 
 
 @pd.api.extensions.register_dataframe_accessor("moles")
-class MolesAccessor(_BaseAccessor):
+class MolesAccessor(_CodaMixin, _BaseAccessor):
     """Callable accessor (``df.moles``).
 
     ``df.moles()`` returns a copy with oxide columns as molar proportions.
-    Auto-converts from the current ``petro_units`` (default: wt%).
+    Auto-converts from the current ``petro_units`` (default: wt%). The
+    compositional-data methods work on these moles (molar log-ratios).
     """
+
+    def _coda_parts(self, columns: Sequence[str] | None, units: object) -> _Parts:
+        self._bulk_only(columns, units, "moles")
+        data = self()
+        cols = list(data.columns)
+        ones = pd.Series(1.0, index=cols)
+        source = self._units()
+        scale = (
+            1.0 / _calc.molecular_weights(cols)
+            if source == "wt%"
+            else ones
+            if source == "moles"
+            else None
+        )
+        raw, raw_scale = _raw_parts(self, cols, scale)
+        return _Parts(data, ones, "moles", data, raw, raw_scale)
 
     def __call__(self) -> pd.DataFrame:
         """Return oxide columns as molar proportions."""
@@ -698,13 +785,28 @@ class MolesAccessor(_BaseAccessor):
 
 
 @pd.api.extensions.register_dataframe_accessor("cations")
-class CationsAccessor(_BaseAccessor):
+class CationsAccessor(_CodaMixin, _BaseAccessor):
     """Callable accessor (``df.cations``).
 
     ``df.cations(n_oxygens=N)`` or ``df.cations(n_cations=N)`` returns atoms
     per formula unit.  Auto-converts from the current ``petro_units``
-    (default: wt%).
+    (default: wt%). The compositional-data methods work on APFU and need the
+    data converted first: ``df.cations(n_oxygens=12).cations.clr()``.
     """
+
+    def _coda_parts(self, columns: Sequence[str] | None, units: object) -> _Parts:
+        self._bulk_only(columns, units, "cations")
+        if self._units() != "apfu":
+            msg = (
+                "Compositional methods on df.cations need APFU data; convert "
+                "first, e.g. df.cations(n_oxygens=12).cations.clr()"
+            )
+            raise ValueError(msg)
+        cols = _core_formula_cols(self._obj)
+        data = self._obj[cols].astype(float)
+        ones = pd.Series(1.0, index=cols)
+        raw, raw_scale = _raw_parts(self, cols, ones)
+        return _Parts(data, ones, "apfu", self._obj, raw, raw_scale)
 
     def __call__(
         self,
@@ -763,13 +865,176 @@ class CationsAccessor(_BaseAccessor):
 
 
 @pd.api.extensions.register_dataframe_accessor("bulk")
-class BulkAccessor(_BaseAccessor):
+class BulkAccessor(_CodaMixin, _BaseAccessor):
     """Bulk-rock geochemistry (``df.bulk``).
 
     ``df.bulk()`` returns a cleaned copy of the DataFrame in wt%.
     Provides normative mineralogy, alumina saturation, and oxide
-    ratio calculations for whole-rock major-oxide data.
+    ratio calculations for whole-rock major-oxide data, mass balance, and
+    compositional-data methods over parts in mixed units (wt% oxides, ppm or
+    ppb elements; see `set_units`). Unit suffixes in headers (``"Rb_ppm"``,
+    ``"Au [ppb]"``) are read on first access.
     """
+
+    _parse_unit_headers = True
+
+    def _coda_parts(self, columns: Sequence[str] | None, units: object) -> _Parts:
+        extra = list(columns or [])
+        extra += [
+            c for c in self._obj.attrs.get("petro_extra_parts", []) if c not in extra
+        ]
+        parts = _mt.part_columns(self._obj, extra)
+        unit_map = _units.resolve_units(
+            parts, units, self._obj.attrs.get("petro_part_units")
+        )
+        data = _numeric(self._obj[parts])
+        ones = pd.Series(1.0, index=parts)
+        raw, raw_scale = _raw_parts(self, parts, ones)
+        return _Parts(
+            data, _units.factors(unit_map), self._units(), self._obj, raw, raw_scale,
+            part_units=unit_map,
+        )  # fmt: skip
+
+    def part_units(self, *, columns: Sequence[str] | None = None) -> pd.Series:
+        """Unit of every part as `df.bulk` resolves it (see `set_units`)."""
+        p = self._coda_parts(columns, None)
+        return pd.Series(p.part_units, name="unit")
+
+    def set_units(
+        self,
+        units: str | dict[str, str],
+        *,
+        columns: Sequence[str] | None = None,
+    ) -> pd.DataFrame:
+        """Record the unit of some or all parts in ``attrs["petro_part_units"]``.
+
+        Parts default to wt% for oxides and ppm for single elements;
+        record anything else here, e.g. ``{"S": "wt%", "Au": "ppb"}``.
+        Supported units: wt% (``%``), ppm (``mg/kg``, ``µg/g``, ``g/t``),
+        ppb (``ng/g``), ppt and mass fraction.
+
+        Args:
+            units: One unit for every part, or a mapping part -> unit.
+            columns: Extra non-formula parts, e.g. ``["LOI"]``.
+
+        Returns:
+            A copy of the cleaned data carrying the units.
+        """
+        parts = _mt.part_columns(self._obj, columns)
+        stored = self._obj.attrs.get("petro_part_units")
+        resolved = _units.resolve_units(parts, units, stored)
+        given = parts if isinstance(units, str) else list(units)
+        out = self._obj.copy()
+        out.attrs["petro_part_units"] = {
+            **dict(stored or {}),
+            **{c: resolved[c] for c in given},
+        }
+        out.attrs.setdefault("petro_units", self._units())
+        return out
+
+    def to_units(
+        self,
+        units: str | dict[str, str] = "wt%",
+        *,
+        columns: Sequence[str] | None = None,
+    ) -> pd.DataFrame:
+        """Convert parts to other units, e.g. everything to wt% or to ppm.
+
+        Args:
+            units: Target unit for every part, or a mapping part -> unit for
+                some parts (the others keep their units).
+            columns: Extra non-formula parts, e.g. ``["LOI"]``.
+        """
+        p = self._coda_parts(columns, None)
+        assert p.part_units is not None
+        target = _units.resolve_units(p.names, units, p.part_units)
+        if not isinstance(units, str):
+            target = {**p.part_units, **target}
+        factor = _units.factors(p.part_units) / _units.factors(target)
+        out = self._with_parts(p, _units.scale(p.data, factor), [])
+        stored_dl = out.attrs.get("petro_dl")
+        if stored_dl:
+            out.attrs["petro_dl"] = {
+                c: v * float(factor.get(c, 1.0)) for c, v in stored_dl.items()
+            }
+        p.part_units = target
+        return p.tag(out)
+
+    def use_method(
+        self, method: str, *, analytes: Sequence[str] | None = None
+    ) -> pd.DataFrame:
+        """Take analytes from another analytical method of a lab report.
+
+        Lab-report readers (`petropandas.io`) suffix every column of a
+        secondary package with its method (``Ni_AQ200``, ``Au_AQ200``), which
+        keeps those columns out of the composition. This promotes the
+        *method*'s columns to the plain names: a plain column already there
+        is renamed with its own method suffix (``Ni`` -> ``Ni_LF200``), so
+        nothing is lost and ``use_method("LF200")`` switches such pairs back
+        (a column the other method does not report, e.g. ``Au``, keeps its
+        plain name; use ``analytes=`` to promote only some). Units,
+        detection limits and methods in ``attrs`` follow their columns, and
+        ``"<dl"`` cells are kept.
+
+        Args:
+            method: Method code as in ``attrs["petro_methods"]``, e.g.
+                ``"AQ200"`` or ``"TD-MS"``.
+            analytes: Switch only these analytes (plain names such as
+                ``["Ni"]``); all columns of *method* by default.
+
+        Returns:
+            A copy with the columns renamed.
+
+        Raises:
+            ValueError: If the data carry no ``petro_methods``, *method* is not
+                among them, or an analyte is not available from *method*.
+        """
+        df = self._raw
+        methods = df.attrs.get("petro_methods")
+        if not methods:
+            msg = (
+                "use_method() needs attrs['petro_methods'] (column -> method), "
+                "as set by the petropandas.io readers"
+            )
+            raise ValueError(msg)
+        available = sorted(set(methods.values()))
+        if method not in available:
+            msg = f"Method {method!r} not in the data; available: {available}"
+            raise ValueError(msg)
+        suffix = f"_{method}"
+        offered = {
+            col.removesuffix(suffix): col
+            for col in df.columns
+            if methods.get(col) == method and str(col).endswith(suffix)
+        }
+        if analytes is not None:
+            unknown = [a for a in analytes if a not in offered]
+            if unknown:
+                msg = (
+                    f"Analytes {unknown} are not available from {method!r} as "
+                    f"suffixed columns; it offers {sorted(offered)}"
+                )
+                raise ValueError(msg)
+            offered = {a: offered[a] for a in analytes}
+        rename: dict[str, str] = {}
+        for name, col in offered.items():
+            if name in df.columns:
+                other = methods.get(name)
+                if not other:
+                    msg = f"Column {name!r} has no recorded method to rename it by"
+                    raise ValueError(msg)
+                displaced = f"{name}_{other}"
+                if displaced in df.columns and displaced not in offered.values():
+                    msg = f"Cannot rename {name!r} to {displaced!r}: column exists"
+                    raise ValueError(msg)
+                rename[name] = displaced
+            rename[col] = name
+        out = df.rename(columns=rename)
+        for key in _units.PER_COLUMN_ATTRS:
+            stored = df.attrs.get(key)
+            if stored:
+                out.attrs[key] = {rename.get(k, k): v for k, v in stored.items()}
+        return out
 
     def __call__(self) -> pd.DataFrame:
         """Return a cleaned copy with only oxide and element columns in wt%."""
@@ -995,6 +1260,121 @@ class BulkAccessor(_BaseAccessor):
             DataFrame with ratio columns.
         """
         return _calc.oxide_ratios(self())
+
+    # ------------------------------------------------------------------
+    # Mass transfer: isocon (Grant 1986) and Gresens (1967)
+    # ------------------------------------------------------------------
+
+    def isocon(
+        self,
+        ref: Hashable | pd.Series | pd.DataFrame,
+        *,
+        frame: Literal["mass", "volume", "immobile", "slope"],
+        immobile: Sequence[str] | None = None,
+        slope: float | None = None,
+        fit: Literal["lsq", "sum"] = "lsq",
+        density: str | float | None = None,
+        ref_density: str | float | None = None,
+        columns: Sequence[str] | None = None,
+        units: str | dict[str, str] | None = None,
+    ) -> _mt.IsoconResult:
+        """Isocon mass balance of each row against a reference (Grant 1986).
+
+        Every row of the DataFrame is an altered sample (C^A); *ref* is the
+        original rock (C^O). Notation is Grant's throughout: ``O`` original,
+        ``A`` altered. With wt% inputs, ``dC`` is in g per 100 g of
+        protolith; ppm columns stay in ppm.
+
+        Args:
+            ref: The original rock: a row label of this DataFrame (that row
+                is then excluded from the altered samples), a Series, or a
+                DataFrame. A multi-row DataFrame (a suite) is averaged with
+                the compositional centre (Aitchison mean, Ague & van Haren
+                1996), closed to 100 with ppm parts scaled to wt%.
+            frame: Reference frame, required (no default — a mass-transfer
+                number is meaningless without one):
+
+                - ``"mass"``: constant mass, slope 1.
+                - ``"volume"``: constant volume, slope rho^O/rho^A; needs
+                  both densities.
+                - ``"immobile"``: slope from the *immobile* components.
+                - ``"slope"``: a slope given by *slope*.
+            immobile: Components assumed immobile (``frame="immobile"``).
+            slope: Isocon slope M^O/M^A (``frame="slope"``).
+            fit: How several immobile components give one slope: ``"lsq"``
+                (least squares through the origin — dominated by the largest
+                concentrations, so mixing ppm and wt% weights the ppm
+                columns heavily) or ``"sum"`` (ratio of summed
+                concentrations, Ague & van Haren 1996).
+            density: Altered-rock density: a column name or a float. Needed
+                for volume change.
+            ref_density: Original-rock density: a float, or a column name
+                read from the *ref* row/Series/suite (suite: mean). Defaults
+                to *density* when that is a column name.
+            columns: Extra non-formula columns to include as components,
+                e.g. ``["LOI"]``. Formula columns are always included.
+            units: Units of the parts, as in `closure`; used to average a
+                reference suite. ``dC`` is always in each part's own unit.
+
+        Returns:
+            `IsoconResult` with slope, ``dC``, ``rel``, mass and volume
+            change; ``.summary()``, ``.plot()`` and ``.barplot()``.
+
+        Raises:
+            ValueError: On an unknown frame, a frame lacking its required
+                argument, or a reference that cannot be resolved.
+        """
+        return _mt.isocon(
+            self._obj,
+            ref,
+            frame=frame,
+            immobile=immobile,
+            slope=slope,
+            fit=fit,
+            density=density,
+            ref_density=ref_density,
+            columns=columns,
+            units=units,
+        )
+
+    def gresens(
+        self,
+        ref: Hashable | pd.Series | pd.DataFrame,
+        *,
+        density: str | float,
+        ref_density: str | float | None = None,
+        columns: Sequence[str] | None = None,
+        units: str | dict[str, str] | None = None,
+    ) -> _mt.GresensResult:
+        """Gresens (1967) composition-volume analysis against a reference.
+
+        Every row is an altered sample. The result gives each component's
+        gain/loss as a function of the volume factor f_v = V^A/V^O
+        (``.x(fv)``), the f_v at which each component is immobile
+        (``fv_at_zero``), and Leitch & Day (1990) log volume factors
+        (``.log_fv(immobile)``).
+
+        Args:
+            ref: Original rock, as in `isocon`.
+            density: Altered-rock density: a column name or a float. Use
+                ``1.0`` for both densities to work with mass only, as
+                Potdevin (1993) does.
+            ref_density: Original-rock density, as in `isocon`.
+            columns: Extra non-formula columns, as in `isocon`.
+            units: Units of the parts, as in `isocon`.
+
+        Returns:
+            `GresensResult`, with ``.plot()`` for the composition-volume
+            diagram.
+        """
+        return _mt.gresens(
+            self._obj,
+            ref,
+            density=density,
+            ref_density=ref_density,
+            columns=columns,
+            units=units,
+        )
 
     # ------------------------------------------------------------------
     # Thermodynamic software bulk formatting
