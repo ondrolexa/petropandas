@@ -12,7 +12,7 @@ from petropandas import _calc, _censored, _units
 from petropandas import _masstransfer as _mt
 from petropandas._coda import _CodaMixin, _numeric, _Parts
 from petropandas._config import ppconfig
-from petropandas._core import ALIASES
+from petropandas._core import ALIASES, MW
 from petropandas._core import _formula_cols as _core_formula_cols
 from petropandas._core import _is_oxide as _core_is_oxide
 from petropandas._core import _oxide_cols as _core_oxide_cols
@@ -52,16 +52,16 @@ _TC_SYSTEMS: dict[str, list[str]] = {
     "MnNCKFMASHTO": ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "MnO", "O"],
     "NCKFMASHTO":   ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O"],
     "KFMASH":       ["H2O", "SiO2", "Al2O3", "MgO", "FeO", "K2O"],
-    "NCKFMASHTOCr": ["H2O", "SiO2", "Al2O3", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O", "Cr2O3"],
-    "NCKFMASTOCr":  ["SiO2", "Al2O3", "CaO", "MgO", "FeO", "TiO2", "O", "Cr2O3"],
+    "NCKFMASHTOCr": ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O", "Cr2O3"],
+    "NCKFMASTOCr":  ["SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O", "Cr2O3"],
 }
 
 _PERPLEX_SYSTEMS: dict[str, list[str]] = {
     "MnNCKFMASHTO": ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "MnO", "O2"],
     "NCKFMASHTO":   ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O2"],
     "KFMASH":       ["H2O", "SiO2", "Al2O3", "MgO", "FeO", "K2O"],
-    "NCKFMASHTOCr": ["H2O", "SiO2", "Al2O3", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O2", "Cr2O3"],
-    "NCKFMASTOCr":  ["SiO2", "Al2O3", "CaO", "MgO", "FeO", "TiO2", "O2", "Cr2O3"],
+    "NCKFMASHTOCr": ["H2O", "SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O2", "Cr2O3"],
+    "NCKFMASTOCr":  ["SiO2", "Al2O3", "CaO", "MgO", "FeO", "K2O", "Na2O", "TiO2", "O2", "Cr2O3"],
 }
 
 _MAGEMIN_SYSTEMS: dict[str, list[str]] = {
@@ -1401,7 +1401,7 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
                 software system.
             oxygen_key: Column label for the ferric-oxygen component
                 (``"O"`` or ``"O2"``).
-            oxygen_mult: Multiplier on the oxygen value (1 for O, 2 for O₂).
+            oxygen_mult: Multiplier on the oxygen value (1 for O, 0.5 for O₂).
             use_molprop: When True convert to molar proportions before
                 scaling; otherwise scale wt% directly.
             oxygen: Moles of ferric oxygen to add (default 0.01).
@@ -1509,7 +1509,8 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
             system: Thermodynamic system.  One of ``"MnNCKFMASHTO"``,
                 ``"NCKFMASHTO"``, ``"KFMASH"``, ``"NCKFMASHTOCr"``,
                 ``"NCKFMASTOCr"``.  Default ``"MnNCKFMASHTO"``.
-            oxygen: Moles of ferric O₂ (default 0.01, stored as O₂ = 0.02).
+            oxygen: Moles of ferric oxygen atoms, as in [`TCbulk`][petropandas._accessors.BulkAccessor.TCbulk]
+                (default 0.01, written as O₂ = 0.005).
             H2O: Water wt%.  ``-1`` (default) auto-calculates as the
                 deficit from 100 wt%.
             dataframe: When True return a DataFrame instead of printing.
@@ -1525,7 +1526,7 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         df = self._thermo_bulk_prep(
             cols,
             oxygen_key="O2",
-            oxygen_mult=2,
+            oxygen_mult=0.5,
             use_molprop=True,
             oxygen=oxygen,
             H2O=H2O,
@@ -1565,8 +1566,9 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
                 ``"ume"`` (ultramafic ext.), ``"mpe"`` (metapelite ext.),
                 ``"mbe"`` (metabasite ext.), ``"mtl"`` (mantle), ``"all"``
                 (union of the above), ``"sb11"``/``"sb21"``/``"sb24"``
-                (Stixrude & Lithgow-Bertelloni; ``sb24`` has a metallic
-                ``Fe`` component, always 0). Default ``"mp"``.
+                (Stixrude & Lithgow-Bertelloni). ``sb24`` has no ``FeO``:
+                total iron is given as ``Fe``, and ``O`` is the oxygen bound
+                to it (total FeO plus *oxygen*). Default ``"mp"``.
             sys_in: Unit system — ``"mol"`` (molar proportions, default)
                 or ``"wt"`` (weight percent).
             oxygen: Moles of ferric oxygen (default 0.01).
@@ -1584,14 +1586,24 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
             raise ValueError(msg)
 
         cols = _MAGEMIN_SYSTEMS[db]
+        split_fe = db == "sb24"
         df = self._thermo_bulk_prep(
-            cols,
+            ["FeO" if c == "Fe" else c for c in cols] if split_fe else cols,
             oxygen_key="O",
             oxygen_mult=1,
             use_molprop=(sys_in == "mol"),
             oxygen=oxygen,
             H2O=H2O,
         )
+
+        if split_fe:
+            # FeO -> Fe + O, by moles or by mass depending on the unit system
+            feo = df["FeO"]
+            fe = feo if sys_in == "mol" else feo * (MW("Fe") / MW("FeO"))
+            df["Fe"] = fe
+            df["O"] += feo if sys_in == "mol" else feo - fe
+            df = df[cols]
+            df = df.div(df.sum(axis=1), axis=0) * 100.0
 
         if dataframe:
             return df

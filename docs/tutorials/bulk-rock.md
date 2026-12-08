@@ -372,17 +372,17 @@ avg.bulk.Perplexbulk(H2O=1.5, oxygen=0.1)
 <!-- output -->
 ``` { .text .output }
 begin thermodynamic component list
-H2O   1  5.32322      0.00000      0.00000     molar amount
-SiO2  1 54.36580      0.00000      0.00000     molar amount
-Al2O3 1 10.45029      0.00000      0.00000     molar amount
-CaO   1  1.01077      0.00000      0.00000     molar amount
-MgO   1  5.99518      0.00000      0.00000     molar amount
-FeO   1 13.97409      0.00000      0.00000     molar amount
-K2O   1  2.26841      0.00000      0.00000     molar amount
-Na2O  1  2.62644      0.00000      0.00000     molar amount
-TiO2  1  2.02077      0.00000      0.00000     molar amount
-MnO   1  1.76504      0.00000      0.00000     molar amount
-O2    1  0.20000      0.00000      0.00000     molar amount
+H2O   1  5.33122      0.00000      0.00000     molar amount
+SiO2  1 54.44751      0.00000      0.00000     molar amount
+Al2O3 1 10.46600      0.00000      0.00000     molar amount
+CaO   1  1.01229      0.00000      0.00000     molar amount
+MgO   1  6.00419      0.00000      0.00000     molar amount
+FeO   1 13.99510      0.00000      0.00000     molar amount
+K2O   1  2.27182      0.00000      0.00000     molar amount
+Na2O  1  2.63038      0.00000      0.00000     molar amount
+TiO2  1  2.02380      0.00000      0.00000     molar amount
+MnO   1  1.76769      0.00000      0.00000     molar amount
+O2    1  0.05000      0.00000      0.00000     molar amount
 end thermodynamic component list
 ```
 <!-- /output -->

@@ -534,9 +534,9 @@ class TestPerplexbulk:
         assert "O2" in result.columns
         assert "O" not in result.columns
 
-    def test_oxygen_mult_2(self, granite_bulk: pd.DataFrame) -> None:
+    def test_o2_is_half_the_oxygen_atoms(self, granite_bulk: pd.DataFrame) -> None:
         result = granite_bulk.bulk.Perplexbulk(oxygen=0.01, dataframe=True)
-        assert result["O2"].iloc[0] == pytest.approx(0.02, abs=1e-6)
+        assert result["O2"].iloc[0] == pytest.approx(0.005, abs=1e-9)
 
     def test_invalid_system_raises(self, granite_bulk: pd.DataFrame) -> None:
         with pytest.raises(ValueError, match="Invalid system"):
@@ -619,6 +619,32 @@ class TestMAGEMin:
     def test_invalid_db_raises(self, granite_bulk: pd.DataFrame) -> None:
         with pytest.raises(ValueError, match="Invalid database"):
             granite_bulk.bulk.MAGEMin(db="INVALID")
+
+    @pytest.mark.parametrize("sys_in", ["mol", "wt"])
+    def test_sb24_splits_feo_into_fe_and_o(
+        self, granite_bulk: pd.DataFrame, sys_in: str
+    ) -> None:
+        """sb24 keeps all iron: FeO is given as Fe + O."""
+        ref = granite_bulk.bulk.MAGEMin(db="ig", sys_in=sys_in, dataframe=True)
+        result = granite_bulk.bulk.MAGEMin(db="sb24", sys_in=sys_in, dataframe=True)
+        fe_mw, feo_mw = (1.0, 1.0) if sys_in == "mol" else (55.845, 71.844)
+        ratio = result["Fe"] / result["SiO2"]
+        expected = ref["FeO"] * (fe_mw / feo_mw) / ref["SiO2"]
+        np.testing.assert_allclose(ratio, expected, rtol=1e-4)
+        if sys_in == "mol":  # FeO -> Fe + O adds Fe moles before renormalising
+            excess = (result["O"] - result["Fe"]) * 100 / (100 - result["Fe"])
+        else:
+            excess = result["O"] - result["Fe"] * (feo_mw - fe_mw) / fe_mw
+        np.testing.assert_allclose(excess, 0.01, rtol=1e-3)
+        np.testing.assert_allclose(result.sum(axis=1), 100.0)
+
+    @pytest.mark.parametrize("method", ["TCbulk", "Perplexbulk"])
+    @pytest.mark.parametrize("system", ["NCKFMASHTOCr", "NCKFMASTOCr"])
+    def test_cr_systems_keep_ca_na_k(
+        self, granite_bulk: pd.DataFrame, method: str, system: str
+    ) -> None:
+        result = getattr(granite_bulk.bulk, method)(system=system, dataframe=True)
+        assert {"CaO", "Na2O", "K2O"} <= set(result.columns)
 
     @pytest.mark.parametrize(
         ("db", "oxides"),
