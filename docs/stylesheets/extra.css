@@ -41,179 +41,140 @@
 }
 
 /* Home page: every class is prefixed pp- and only used in index.md */
-.pp-hero {
+.md-typeset .pp-hero {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 2rem;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 2.5rem;
   align-items: center;
-  margin-top: 0.4rem;
-  padding: 2.6rem 2rem;
-  border-radius: 1rem;
-  color: #fff;
-  background:
-    radial-gradient(circle at 85% 10%, rgba(255, 138, 101, 0.45), transparent 45%),
-    radial-gradient(circle at 10% 100%, rgba(77, 208, 225, 0.35), transparent 45%),
-    linear-gradient(135deg, #1a1f4b, #3f4a9e);
+  padding: 1.5rem 0 0.5rem;
 }
 
-.pp-hero > div {
-  min-width: 0;
-}
-
-.md-typeset .pp-badge {
-  display: inline-block;
-  padding: 0.15rem 0.7rem;
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 2rem;
-}
-
-.md-typeset .pp-hero h1 {
-  margin: 0.6rem 0 0;
-  font-size: 3rem;
+.md-typeset h1.pp-title {
+  margin: 0;
+  font-size: clamp(1.6rem, 9vw, 2.2rem);
   font-weight: 700;
   letter-spacing: -0.03em;
-  color: #fff;
+  white-space: nowrap;
+  color: var(--md-default-fg-color);
 }
 
-.md-typeset .headerlink:is(.pp-hero *) {
+.md-typeset .pp-title .headerlink {
   display: none;
 }
 
-.md-typeset .pp-tagline {
-  margin: 0.4rem 0 0;
+.md-typeset .pp-headline {
+  text-wrap: balance;
+  margin: 0.8rem 0 0.6rem;
   font-size: 1.3rem;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
-.pp-tagline span {
-  color: #ffcc80;
+.md-typeset .pp-intro {
+  font-size: 0.85rem;
+  line-height: 1.7;
+  color: var(--md-default-fg-color--light);
 }
 
-.md-typeset .pp-lead {
-  margin: 0.8rem 0 1.2rem;
-  opacity: 0.85;
+.md-typeset .pp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
 }
 
-.md-typeset .pp-hero .md-button {
-  margin: 0.2rem 0.2rem 0.2rem 0;
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.6);
-  border-radius: 2rem;
+[data-md-color-scheme="slate"] .pp-actions .md-button:not(.md-button--primary) {
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-fg-color);
 }
 
-.md-typeset .pp-hero .md-button--primary,
-.md-typeset .pp-hero .md-button:hover,
-.md-typeset .pp-hero .md-button:focus {
-  color: #1a1f4b;
-  background: #fff;
-  border-color: #fff;
+.md-typeset .pp-install {
+  margin-bottom: 0;
 }
 
-.pp-hero__code {
-  font-size: 0.95em;
-  border-radius: 0.6rem;
+.md-typeset .pp-hero-code .filename {
+  color: var(--md-default-fg-color--light);
+}
+
+/* the code panel is dark in both colour schemes */
+.md-typeset .pp-hero-code {
+  min-width: 0;
   overflow: hidden;
-  background: var(--md-default-bg-color);
-  color: var(--md-default-fg-color);
-  box-shadow: 0 1.2rem 2.5rem rgba(0, 0, 0, 0.35);
-}
-
-.md-typeset .pp-hero__code .highlight {
-  margin: 0;
-}
-
-/* Headline numbers */
-.md-typeset .pp-stats ul {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 0.8rem;
-  margin: 1.2rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.md-typeset .pp-stats li {
-  margin: 0;
-  padding: 0.8rem;
-  text-align: center;
-  border-radius: 0.8rem;
+  border-radius: 0.4rem;
   background: var(--md-code-bg-color);
 }
 
-.md-typeset .pp-stats strong {
-  display: block;
-  font-size: 1.9rem;
-  letter-spacing: -0.02em;
-  color: var(--md-typeset-a-color);
-}
-
-/* Section headings */
-.md-typeset:has(.pp-hero) h2 {
-  margin-top: 2.8rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  text-align: center;
-}
-
-/* Feature cards */
-.md-typeset:has(.pp-hero) .grid.cards > ul > li {
-  padding: 1.1rem;
-  border-radius: 0.8rem;
-  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
-}
-
-.md-typeset:has(.pp-hero) .grid.cards > ul > li:hover {
-  transform: translateY(-3px);
-  border-color: var(--md-accent-fg-color);
-  box-shadow: 0 0.6rem 1.4rem rgba(63, 81, 181, 0.18);
-}
-
-/* Figures: white frame in both schemes, the images have a white background */
-.pp-gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: 1rem;
-}
-
-.md-typeset .pp-gallery figure {
-  width: 100%;
+.md-typeset .pp-hero-code .highlight {
   margin: 0;
-  padding: 0.6rem;
-  border-radius: 0.8rem;
+}
+
+.md-typeset .pp-hero-code pre > code {
+  font-size: 0.66rem;
+}
+
+.md-typeset h2.pp-rule {
+  margin-top: 3rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.pp-plate {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.md-typeset .pp-plate figure {
+  display: flex;
+  flex-direction: column;
+  width: auto;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.4rem;
   background: #fff;
-  color: #333;
-  box-shadow: var(--md-shadow-z1);
-  transition: transform 0.2s, box-shadow 0.2s;
 }
 
-.md-typeset .pp-gallery figure:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--md-shadow-z2);
+.md-typeset .pp-plate figure p {
+  margin: 0;
+  padding: 0.4rem;
 }
 
-.md-typeset .pp-gallery img {
+.md-typeset .pp-plate img {
   width: 100%;
-  height: 15rem;
+  height: 11rem;
+  margin: 0;
   object-fit: contain;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .md-typeset:has(.pp-hero) .grid.cards > ul > li,
-  .md-typeset .pp-gallery figure {
-    transition: none;
+.md-typeset .pp-plate figcaption {
+  flex: 1;
+  max-width: none;
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+  background: var(--md-default-bg-color);
+  font-size: 0.7rem;
+  font-style: normal;
+  text-align: left;
+  color: var(--md-default-fg-color--light);
+}
+
+@media screen and (max-width: 60em) {
+  .md-typeset .pp-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .pp-plate {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-/* override the theme's list indent and code block margins inside the hero */
-[dir] .md-typeset .pp-stats ul li {
-  margin: 0;
-}
-
-.md-typeset .pp-hero__code pre {
-  margin: 0;
+@media screen and (max-width: 30em) {
+  .pp-plate {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

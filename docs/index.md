@@ -4,23 +4,31 @@ hide:
   - toc
 ---
 
+<div class="pp-home" markdown>
+
 <div class="pp-hero" markdown>
-<div class="pp-hero__text" markdown>
 
-<span class="pp-badge">Open-source petrology for Python</span>
+<div class="pp-hero-text" markdown>
 
-# petropandas
+# petropandas { .pp-title }
 
-<p class="pp-tagline">From microprobe spot to <span>pressure and temperature</span>, in plain pandas.</p>
+From microprobe spot to pressure and temperature, in plain pandas.
+{ .pp-headline }
 
-<p class="pp-lead">Structural formulas, end-members, thermobarometry, whole-rock geochemistry and
-publication-ready plots, all on the DataFrame you already have.</p>
+Structural formulas, end-members, thermobarometry, whole-rock geochemistry and
+publication-ready plots, all on the DataFrame you already have.
+{ .pp-intro }
 
-[Get started in 5 minutes](getting-started/quickstart.md){ .md-button .md-button--primary }
-[Browse the tutorials](tutorials/index.md){ .md-button }
+[Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
+[Tutorials](tutorials/index.md){ .md-button }
+{ .pp-actions }
+
+`pip install petropandas`
+{ .pp-install }
 
 </div>
-<div class="pp-hero__code" markdown>
+
+<div class="pp-hero-code" data-md-color-scheme="slate" markdown>
 
 <!-- no-exec -->
 ```python title="analysis.py"
@@ -41,18 +49,10 @@ plot.show()
 ```
 
 </div>
-</div>
-
-<div class="pp-stats" markdown>
-
-- **25** ready-made minerals
-- **39** THERMOCALC a-x models
-- **86** thermobarometer calibrations
-- **800+** benchmark cases from the literature
 
 </div>
 
-## From analyses to answers in a few lines
+## From analyses to results { .pp-rule }
 
 No file conversion, no spreadsheet templates, no new data model. Load your analyses with pandas and ask for
 what you need:
@@ -94,94 +94,59 @@ Holdaway1997       600.0  587.0  602.0  590.0
 ```
 <!-- /output -->
 
-## Why petropandas
+## Figures from a few lines of code { .pp-rule }
 
-<div class="grid cards" markdown>
+<div class="pp-plate" markdown>
 
-- :material-table:{ .lg .middle } **It is just pandas**
-
-    ---
-
-    Filter, group, merge and export as usual. Accessors such as `df.mineral` and `df.bulk` clean the
-    input and track units for you, from wt% and ppm to moles and atoms per formula unit.
-
-    [:octicons-arrow-right-24: Core concepts](getting-started/concepts.md)
-
-- :material-hexagon-multiple:{ .lg .middle } **Mineral chemistry done properly**
-
-    ---
-
-    Fe<sup>3+</sup> estimation, site allocation, end-members and a 0–1 stoichiometry score that flags bad
-    analyses before they reach your figures.
-
-    [:octicons-arrow-right-24: Mineral recalculations](tutorials/mineral-recalculations.md)
-
-- :material-thermometer:{ .lg .middle } **Thermobarometry you can defend**
-
-    ---
-
-    Every calibration is named after its paper, flags results outside its range and can be tested against
-    published values. Solve P and T together or run a whole assemblage at once.
-
-    [:octicons-arrow-right-24: Calibrations](theory/calibrations.md)
-
-- :material-chart-scatter-plot:{ .lg .middle } **Ready for phase equilibria**
-
-    ---
-
-    Use THERMOCALC a-x models like any mineral, write THERMOCALC and Perple_X input, or compute MAGEMin
-    pseudosections from Python.
-
-    [:octicons-arrow-right-24: MAGEMin equilibria](tutorials/magemin.md)
-
-- :material-scale-balance:{ .lg .middle } **Whole rocks too**
-
-    ---
-
-    CIPW norm, alumina saturation, isocon and Gresens mass balance, and compositional data analysis with
-    proper treatment of detection limits.
-
-    [:octicons-arrow-right-24: Bulk rock](tutorials/bulk-rock.md)
-
-- :material-file-import:{ .lg .middle } **Starts from your files**
-
-    ---
-
-    Readers for microprobe Excel exports and Bureau Veritas, ACME and Actlabs reports keep units and
-    detection limits. A client for the PetroDB database is included.
-
-    [:octicons-arrow-right-24: Reading data](tutorials/mineral-recalculations.md#reading-microprobe-exports)
-
-</div>
-
-## Figures from a few lines of code
-
-<div class="pp-gallery" markdown>
-
-<figure markdown="span">
-  [![AFM diagram of metapelite minerals](images/tutorials/mineral-plots-4.png)](tutorials/mineral-plots.md)
-  <figcaption>Ternary diagrams</figcaption>
+<figure markdown>
+![AFM diagram of metapelite minerals](images/tutorials/mineral-plots-4.png)
+<figcaption markdown="span">**Ternary diagrams.** Metapelite minerals in an AFM projection. [Mineral plots](tutorials/mineral-plots.md)</figcaption>
 </figure>
 
-<figure markdown="span">
-  [![P-T pseudosection with a prograde path](images/tutorials/magemin-2.png)](tutorials/magemin.md)
-  <figcaption>Pseudosections</figcaption>
+<figure markdown>
+![Thermobarometry results in P-T space](images/tutorials/thermobarometry-1.png)
+<figcaption markdown="span">**Thermobarometry.** Garnet-biotite temperatures from four calibrations. [Thermobarometry](tutorials/thermobarometry.md)</figcaption>
 </figure>
 
-<figure markdown="span">
-  [![Isocon diagram of a migmatite](images/tutorials/mass-balance-1.png)](tutorials/mass-balance.md)
-  <figcaption>Isocon mass balance</figcaption>
+<figure markdown>
+![P-T pseudosection with a prograde path](images/tutorials/magemin-2.png)
+<figcaption markdown="span">**Pseudosections.** MAGEMin equilibria with a prograde path. [MAGEMin](tutorials/magemin.md)</figcaption>
+</figure>
+
+<figure markdown>
+![Isocon diagram of a migmatite](images/tutorials/mass-balance-1.png)
+<figcaption markdown="span">**Mass balance.** Isocon diagram of a migmatite. [Mass balance](tutorials/mass-balance.md)</figcaption>
 </figure>
 
 </div>
 
-## Open about its methods
+## What is inside { .pp-rule }
 
-Black boxes do not survive peer review. The [Theory](theory/index.md) section gives the equations,
-assumptions and references behind every calculation, the [Design](design/index.md) section shows how the
-code fits together, and the source is on [GitHub](https://github.com/ondrolexa/petropandas).
+Accessors
+:   `df.mineral`, `df.bulk` and friends clean the input and track units, from wt% and ppm
+    to moles and atoms per formula unit. [Core concepts](getting-started/concepts.md)
 
-## Install
+Mineral chemistry
+:   25 ready-made minerals with Fe<sup>3+</sup> estimation, site allocation, end-members and a
+    stoichiometry score that flags bad analyses. [Mineral recalculations](tutorials/mineral-recalculations.md)
+
+Thermobarometry
+:   86 calibrations named after their papers, with range flags and more than 800 benchmark cases
+    from the literature. [Calibrations](theory/calibrations.md)
+
+Phase equilibria
+:   39 THERMOCALC a-x models, THERMOCALC and Perple_X input, and MAGEMin pseudosections.
+    [MAGEMin equilibria](tutorials/magemin.md)
+
+Whole rocks
+:   CIPW norm, alumina saturation, isocon and Gresens mass balance, and compositional data
+    analysis with detection limits. [Bulk rock](tutorials/bulk-rock.md)
+
+Input files
+:   Readers for microprobe Excel exports and Bureau Veritas, ACME and Actlabs reports, and a
+    client for the PetroDB database. [Reading data](tutorials/mineral-recalculations.md#reading-microprobe-exports)
+
+## Install { .pp-rule }
 
 petropandas requires Python 3.14 or later.
 
@@ -197,5 +162,13 @@ petropandas requires Python 3.14 or later.
     pip install petropandas
     ```
 
-Then follow the [Quickstart](getting-started/quickstart.md), or look up any function in the
-[API reference](api/index.md).
+## Where next { .pp-rule }
+
+New here? The [Quickstart](getting-started/quickstart.md) takes you from installation to a first
+result. The [tutorials](tutorials/index.md) work through one task at a time.
+[Design](design/index.md) explains how the package is organised, [Theory](theory/index.md) gives the
+equations, assumptions and references behind each calculation, and the
+[API reference](api/index.md) lists every function. The source is on
+[GitHub](https://github.com/ondrolexa/petropandas).
+
+</div>
