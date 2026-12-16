@@ -10,6 +10,7 @@ specific to that mineral's axfile block.
 
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import ClassVar
@@ -17,6 +18,7 @@ from typing import ClassVar
 import numpy as np
 import pandas as pd
 
+from petropandas._formula import Formula
 from petropandas._minerals import Mineral
 
 #: A named order-disorder parameter (e.g. "QAl"), either a single value shared by every
@@ -69,9 +71,19 @@ class Phase(Mineral, ABC):
     #: state not analyzed); absent values are treated as the site model requires,
     #: typically zero.
     optional_columns: ClassVar[set[str]] = set()
+    #: warn when end-members are negative while no ``order_parameters`` were given (phases whose
+    #: ordering state is not recoverable from composition, e.g. chlorite)
+    warn_negative_default_order: ClassVar[bool] = False
 
     def site_totals(self, composition: pd.DataFrame) -> pd.DataFrame:
-        """Sum of cations assigned to each site, per analysis."""
+        """Sum of cations assigned to each site, per analysis.
+
+        Args:
+            composition: Cations per formula unit, columns named as ions.
+
+        Returns:
+            DataFrame with one column per site of the model.
+        """
         return pd.DataFrame(
             {
                 site: composition[cations].sum(axis=1)
@@ -113,7 +125,19 @@ class Phase(Mineral, ABC):
     def proportions(
         self, composition: pd.DataFrame, order_parameters: OrderParameters | None = None
     ) -> pd.DataFrame:
-        """End-member molar proportions for each analysis in `composition`."""
+        """End-member molar proportions for each analysis in `composition`.
+
+        Args:
+            composition: Cations per formula unit, columns named as ions (``"Fe{2+}"``).
+            order_parameters: Order-disorder variables by name (a number or a per-row Series);
+                any not given is 0, the fully disordered state.
+
+        Returns:
+            DataFrame with one column per end-member (``end_member_names``), rows summing to 1.
+
+        Raises:
+            ValueError: If required cation columns are missing or proportions do not sum to 1.
+        """
         self._validate_columns(composition)
         site_fractions = self.site_fractions(composition)
         variables = self.variables(site_fractions, order_parameters)
@@ -128,27 +152,32 @@ class Phase(Mineral, ABC):
             )
         return proportions
 
-    def end_members(
-        self,
-        df: pd.DataFrame,
-        units: str = "wt%",
-        order_parameters: OrderParameters | None = None,
+    def _end_members(
+        self, f: Formula, order_parameters: OrderParameters | None = None
     ) -> pd.DataFrame:
-        """Compute end-member proportions as percentages via `proportions`.
+        """End-member percentages via `proportions` (overrides the `Mineral` algorithm).
 
-        Overrides [`Mineral.end_members`][petropandas._minerals.Mineral.end_members]: rather than the flat
-        THERMOCALC-token evaluator, this delegates to the axfile-native
-        ``site_fractions`` -> ``variables`` -> ``end_member_proportions``
-        pipeline, which already returns proportions summing to 1.
+        Rather than the flat THERMOCALC-token evaluator, this delegates to the
+        axfile-native ``site_fractions`` -> ``variables`` ->
+        ``end_member_proportions`` pipeline on ``f.ions``, which already
+        returns proportions summing to 1.
 
         Args:
-            df: DataFrame with oxide columns.
-            units: Current units (``"wt%"`` or ``"moles"``).
+            f: Formula of the analyses (``Phase.formula(df)``).
             order_parameters: Order-disorder variables not recoverable from
                 bulk composition (see `resolve_order_parameters`).
-
-        Returns:
-            DataFrame of end-member percentages.
         """
-        raw = self._raw_apfu(df, units)
-        return self.proportions(raw, order_parameters) * 100
+        result = self.proportions(f.ions, order_parameters) * 100
+        if self.warn_negative_default_order and not order_parameters:
+            worst = result.min()
+            if (worst < -1.0).any():
+                name = worst.idxmin()
+                warnings.warn(
+                    f"{type(self).__name__}: end-member {name!r} is {worst[name]:.1f}% at the default "
+                    "(fully disordered) order parameters; the ordering state is not recoverable from "
+                    "composition. Pass order_parameters={'QAl': ..., 'Q1': ..., 'Q4': ...} "
+                    "(names in order_parameter_names).",
+                    UserWarning,
+                    stacklevel=2,
+                )
+        return result

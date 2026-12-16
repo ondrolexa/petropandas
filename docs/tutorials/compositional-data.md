@@ -1,12 +1,13 @@
 # Compositional data
 
-Geochemical analyses are **compositions**: only the ratios between components
-carry information, because the parts are tied to a fixed total. Ordinary
-statistics on raw percentages (means, variances, correlations, distances) can
-mislead. Every composition accessor — `df.oxides` (wt%), `df.moles` (molar
-proportions), `df.cations` (APFU) and `df.bulk` (whole rock, mixed units) —
-provides the core tools of compositional data analysis (CoDa) after Egozcue &
-Pawlowsky-Glahn (2019) and Greenacre et al. (2023).
+**You will learn** to close, log-ratio transform and average compositions, measure variability and distance, change units,
+and handle zeros and values below detection limit.
+
+!!! info "Background"
+    Why compositions need special treatment, the definitions and the references:
+    [Theory → Compositional data](../theory/compositional-data.md).
+
+Every composition accessor (`df.oxides`, `df.moles`, `df.cations` and `df.bulk`) provides the same tools.
 
 Log-ratio transforms need strictly positive parts: zeros, values below detection
 limit and missing values raise an error rather than being dropped silently (see
@@ -445,21 +446,6 @@ classify zeros that way, and amalgamate the part with related ones
 (`amalgamate({"FeOt": ["FeO", "Fe2O3"]})`) or leave it out of the subcomposition
 (`subcomposition([...])`).
 
-## References
+## Next
 
-- Egozcue, J. J. & Pawlowsky-Glahn, V. (2019) Compositional data: the sample space
-  and its structure. TEST 28, 599–638.
-- Greenacre, M., Grunsky, E., Bacon-Shone, J., Erb, I. & Quinn, T. (2023)
-  Aitchison's compositional data analysis 40 years on: a reappraisal. Statistical
-  Science 38, 386–410.
-- Ague, J. J. & van Haren, J. L. M. (1996) Economic Geology 91, 1169–1182.
-- Martín-Fernández, J. A., Barceló-Vidal, C. & Pawlowsky-Glahn, V. (2003) Dealing
-  with zeros and missing values in compositional data sets using nonparametric
-  imputation. Mathematical Geology 35, 253–278.
-- Rubin, D. B. (1987) Multiple Imputation for Nonresponse in Surveys. Wiley,
-  New York.
-- Schafer, J. L. (1997) Analysis of Incomplete Multivariate Data. Chapman &
-  Hall/CRC.
-- Palarea-Albaladejo, J. & Martín-Fernández, J. A. (2015) zCompositions — R
-  package for multivariate imputation of left-censored data under a compositional
-  approach. Chemometrics and Intelligent Laboratory Systems 143, 85–96.
+References are in [Theory → Compositional data](../theory/compositional-data.md#references).

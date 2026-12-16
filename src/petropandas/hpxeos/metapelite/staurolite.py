@@ -75,13 +75,32 @@ class Staurolite(Phase):
     end_member_names: ClassVar = ["mstm", "fst", "mnstm", "msto", "mstt"]
 
     # -- petropandas Mineral metadata (from old TC_st) --
-    n_oxygens = 48
-    ideal_cations = 6
+    n_oxygens = 46
+    n_oxygens_hydrous = 48
+    ideal_cations = 29.5
     analytical_total_range = (99.0, 101.0)
-    valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
+    valence_splits: ClassVar = []
     site_definitions: ClassVar = [
-        {"name": "X", "capacity": 4.0, "priority": ["Mg{2+}", "Fe{2+}", "Mn{2+}"]},
-        {"name": "Y", "capacity": 2.0, "priority": ["Al{3+}", "Fe{3+}", "Ti{4+}"]},
+        {"name": "T", "capacity": 8.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "M", "capacity": 16.0, "priority": ["Al{3+}"]},
+        {
+            "name": "X",
+            "capacity": 4.0,
+            "priority": ["Zn{2+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+        },
+        {
+            "name": "Y",
+            "capacity": 2.0,
+            "priority": [
+                "Ti{4+}",
+                "Fe{3+}",
+                "Al{3+}",
+                "Cr{3+}",
+                "Mg{2+}",
+                "Fe{2+}",
+                "Mn{2+}",
+            ],
+        },
     ]
 
     def site_fractions(self, composition: pd.DataFrame) -> pd.DataFrame:

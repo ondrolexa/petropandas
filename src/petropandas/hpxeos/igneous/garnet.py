@@ -97,14 +97,14 @@ class Garnet(Phase):
     site_definitions: ClassVar = [
         {"name": "Z", "capacity": 3.0, "priority": ["Si{4+}", "Al{3+}"]},
         {
-            "name": "Y",
-            "capacity": 2.0,
-            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{3+}"],
-        },
-        {
             "name": "X",
             "capacity": 3.0,
-            "priority": ["Fe{2+}", "Mg{2+}", "Ca{2+}", "Mn{2+}"],
+            "priority": ["Ca{2+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+        },
+        {
+            "name": "Y",
+            "capacity": 2.0,
+            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{3+}", "Mg{2+}", "Fe{2+}"],
         },
     ]
 

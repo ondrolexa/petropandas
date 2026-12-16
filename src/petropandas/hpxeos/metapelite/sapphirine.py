@@ -88,17 +88,22 @@ class Sapphirine(Phase):
 
     # -- petropandas Mineral metadata (from old TC_sa) --
     n_oxygens = 20
-    ideal_cations = 5
+    ideal_cations = 14
     analytical_total_range = (99.0, 101.0)
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
+        {"name": "T", "capacity": 6.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "M456", "capacity": 3.0, "priority": ["Mg{2+}", "Fe{2+}"]},
+        {
+            "name": "M12",
+            "capacity": 4.0,
+            "priority": ["Al{3+}", "Fe{3+}", "Cr{3+}", "Ti{4+}"],
+        },
         {
             "name": "M3",
             "capacity": 1.0,
-            "priority": ["Mg{2+}", "Fe{2+}", "Fe{3+}", "Al{3+}"],
+            "priority": ["Al{3+}", "Fe{3+}", "Mg{2+}", "Fe{2+}"],
         },
-        {"name": "M456", "capacity": 3.0, "priority": ["Mg{2+}", "Fe{2+}"]},
-        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Al{3+}"]},
     ]
 
     def site_fractions(self, composition: pd.DataFrame) -> pd.DataFrame:

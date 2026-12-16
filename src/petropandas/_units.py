@@ -29,7 +29,7 @@ from typing import Any
 
 import pandas as pd
 
-from petropandas._core import _is_oxide, _safe_formula
+from petropandas._core import _formula_cols, _is_oxide, _safe_formula
 
 #: Mass fraction of one unit of each supported concentration unit.
 MASS_FRACTION: dict[str, float] = {
@@ -217,3 +217,33 @@ def scale(df: Any, fac: pd.Series, *, inverse: bool = False) -> Any:
     if inverse:
         return df / f if isinstance(df, pd.Series) else df.div(f, axis=1)
     return df * f if isinstance(df, pd.Series) else df.mul(f, axis=1)
+
+
+def stored_units(df: pd.DataFrame) -> dict[str, str]:
+    """Per-column units recorded in ``df.attrs["petro_part_units"]`` (may be empty)."""
+    return dict(df.attrs.get("petro_part_units") or {})
+
+
+def to_wt(df: pd.DataFrame, *, infer: bool = False) -> pd.DataFrame:
+    """Copy of *df* with every formula column scaled to wt%.
+
+    Units come from ``attrs["petro_part_units"]`` (header suffixes such as
+    ``"Rb_ppm"`` are recorded there when the accessor cleans the data). A
+    column without a stored unit is wt%, which keeps EPMA data with F or Cl in
+    wt% unchanged; with ``infer=True`` the bulk-rock convention applies instead
+    (single elements are ppm, see `infer_unit`). The scaled columns are
+    recorded as wt% in the result's ``attrs``, so scaling twice is harmless.
+    Only meaningful for data whose frame state (``petro_units``) is wt%.
+    """
+    cols = _formula_cols(df)
+    stored = stored_units(df)
+    if infer:
+        unit_map = resolve_units(cols, None, stored)
+    else:
+        unit_map = {c: canonical_unit(stored.get(c, "wt%")) for c in cols}
+    out = df.copy()
+    if any(u != "wt%" for u in unit_map.values()):
+        fac = factors(unit_map)
+        out[cols] = out[cols].mul(fac, axis=1)
+    out.attrs["petro_part_units"] = {**stored, **dict.fromkeys(cols, "wt%")}
+    return out

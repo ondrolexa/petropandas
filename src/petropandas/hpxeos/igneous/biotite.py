@@ -95,6 +95,7 @@ class Biotite(Phase):
 
     # -- petropandas Mineral metadata (from old TC_bi) --
     n_oxygens = 11
+    n_oxygens_hydrous = 12
     ideal_cations = None
     analytical_total_range = (94.0, 97.0)
     valence_splits: ClassVar = []
@@ -104,7 +105,15 @@ class Biotite(Phase):
         {
             "name": "O",
             "capacity": 3.0,
-            "priority": ["Mg{2+}", "Fe{2+}", "Al{3+}", "Ti{4+}", "Mn{2+}"],
+            "priority": [
+                "Mg{2+}",
+                "Fe{2+}",
+                "Al{3+}",
+                "Ti{4+}",
+                "Cr{3+}",
+                "Fe{3+}",
+                "Mn{2+}",
+            ],
         },
     ]
 

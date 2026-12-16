@@ -1,14 +1,20 @@
 # Mineral recalculations
 
-Structural formulas come from **mineral objects**: stateless bundles of the oxygen
-basis, ideal cation total, Fe³⁺/Fe²⁺ method, crystallographic sites and end-member
-definitions. Pass one to the `df.mineral` accessor.
+**You will learn** to turn mineral analyses into atoms per formula unit, site occupancies and end-members, to check
+their stoichiometry, and to use the THERMOCALC a-x models.
+
+!!! info "Background"
+    How the formula is computed (normalisation, Fe³⁺ estimates, sites, scores): [Theory → Formula recalculation](../theory/formula-recalculation.md).
+    Which minerals exist and their settings: [Theory → Minerals](../theory/minerals.md).
+    How the objects fit together: [Design → Minerals and formulas](../design/minerals.md).
+
+Structural formulas come from **mineral objects** (`Grt`, `Cpx`, …): stateless bundles of the oxygen basis, Fe³⁺ method, sites
+and end-members. Pass one to the `df.mineral` accessor.
 
 ```python
 from petropandas import (
     pd,
     Grt,
-    GrtFe3,
     Ms,
     Bt,
     Amp,
@@ -40,7 +46,7 @@ mdb.abbreviations
 
 <!-- output -->
 ``` { .text .output }
-['Grt', 'GrtFe3', 'Fsp', 'Cpx', 'Opx', 'Ms', 'Bt', 'St', 'Chl', 'Ep', 'Amp', 'Ttn', 'Cld', 'Crd', 'Ilm', 'Spl']
+['Grt', 'Fsp', 'Cpx', 'Opx', 'Ms', 'Bt', 'St', 'Chl', 'Ep', 'Amp', 'Ttn', 'Cld', 'Crd', 'Ilm', 'Spl', 'Zrn', 'Rt', 'Qz', 'Ap', 'Ol', 'Mag', 'Pl', 'Kfs', 'Cc', 'Dol']
 ```
 <!-- /output -->
 
@@ -50,7 +56,7 @@ mdb.by_name("staurolite"), mdb.by_abbreviation("CPX")
 
 <!-- output -->
 ``` { .text .output }
-(Staurolite[St] cations=29.5 n_oxygens=48, Clinopyroxene[Cpx] cations=4 n_oxygens=6)
+(Staurolite[St] cations=29.5 n_oxygens=46, Clinopyroxene[Cpx] cations=4 n_oxygens=6)
 ```
 <!-- /output -->
 
@@ -101,18 +107,18 @@ g.mineral.site_allocations(Grt).head(3)
 
 <!-- output -->
 ``` { .text .output }
-       Z                          Y                ...                   X                       \
-  Si{4+} Al{3+} _unallocated Al{3+} Ti{4+} Cr{3+}  ... _unallocated Fe{2+} Mg{2+} Ca{2+} Mn{2+}
-0  2.983  0.017          0.0    2.0    0.0    0.0  ...          0.0  2.224  0.378  0.127  0.227
-1  3.000  0.000          0.0    2.0    0.0    0.0  ...          0.0  2.257  0.356  0.135  0.213
-2  2.982  0.018          0.0    2.0    0.0    0.0  ...          0.0  2.245  0.393  0.130  0.215
+       Z                          X                ...      Y                              \
+  Si{4+} Al{3+} _unallocated Ca{2+} Mn{2+} Fe{2+}  ... Ti{4+} Cr{3+} Fe{3+} Mg{2+} Fe{2+}
+0  2.983  0.017          0.0  0.127  0.227  2.224  ...    0.0    0.0    0.0    0.0    0.0
+1  3.000  0.000          0.0  0.135  0.213  2.257  ...    0.0    0.0    0.0    0.0    0.0
+2  2.982  0.018          0.0  0.130  0.215  2.245  ...    0.0    0.0    0.0    0.0    0.0
 
   _unallocated
-0        0.045
-1        0.039
-2        0.018
+0          0.0
+1          0.0
+2          0.0
 
-[3 rows x 13 columns]
+[3 rows x 15 columns]
 ```
 <!-- /output -->
 
@@ -135,12 +141,12 @@ g.mineral.end_members(Grt).head()
 ```
 <!-- /output -->
 
-`GrtFe3` reports the same six end-members, but solves them by matrix inversion
-(Walters 2022; Locock 2008) instead of sequential site ratios, so the Fe³⁺ and Cr³⁺
-end-members can come out differently:
+`Grt` allocates the six end-members sequentially. `end_member_method="matrix"` solves them
+by matrix inversion instead (Walters 2022; Locock 2008), so the Fe³⁺ and Cr³⁺ end-members
+can come out differently:
 
 ```python
-g.mineral.end_members(GrtFe3).head(3)
+g.mineral.end_members(Grt.variant(end_member_method="matrix")).head(3)
 ```
 
 <!-- output -->
@@ -193,17 +199,17 @@ minerals.oxides.select("Amphibole", on="Mineral").mineral.end_members(Amp).head(
 
 <!-- output -->
 ``` { .text .output }
-    Tremolite  Actinolite  Edenite  Ferro-Edenite  Pargasite  Ferro-Pargasite  ...  Richterite  \
-60     76.647      16.580    5.568          1.205      0.000            0.000  ...         0.0
-61     73.766      16.858    6.732          1.539      0.075            0.017  ...         0.0
-62     79.179      14.735    5.131          0.955      0.000            0.000  ...         0.0
+    Tremolite  Actinolite  Edenite  Ferro-Edenite  Pargasite  Ferro-Pargasite  ...  Taramite  \
+60     78.851      19.297    0.575          0.141      0.007            0.002  ...       0.0
+61     75.199      17.826    3.973          0.942      0.084            0.020  ...       0.0
+62     80.666      17.613    0.731          0.160      0.006            0.001  ...       0.0
 
-    Winchite  Glaucophane  Ferro-Glaucophane  Riebeckite  Magnesio-Riebeckite
-60       0.0          0.0                0.0         0.0                  0.0
-61       0.0          0.0                0.0         0.0                  0.0
-62       0.0          0.0                0.0         0.0                  0.0
+    Ferro-Taramite  Glaucophane  Ferro-Glaucophane  Riebeckite  Magnesio-Riebeckite
+60             0.0          0.0                0.0         0.0                  0.0
+61             0.0          0.0                0.0         0.0                  0.0
+62             0.0          0.0                0.0         0.0                  0.0
 
-[3 rows x 13 columns]
+[3 rows x 21 columns]
 ```
 <!-- /output -->
 
@@ -267,12 +273,8 @@ minerals.oxides.select("Cordierite", on="Mineral").mineral.end_members(
 ```
 <!-- /output -->
 
-A few minerals use special normalisations, handled inside the mineral object:
-
-- chlorite is normalised to 28 charges (an effective 14-oxygen basis);
-- epidote and titanite convert all FeO to Fe₂O₃ before normalising;
-- spinel merges Fe₂O₃ into FeO before the Droop Fe³⁺/Fe²⁺ split;
-- staurolite uses 29.5 ideal cations, for the usual partial vacancy at its Y-site.
+A few minerals use special normalisations (chlorite, epidote, titanite, spinel, staurolite), handled inside the mineral
+object; see [Theory → Minerals](../theory/minerals.md#special-cases).
 
 ```python
 minerals.oxides.select("Chlorite", on="Mineral").mineral.end_members(Chl).head(
@@ -328,13 +330,13 @@ quality.describe()
 <!-- output -->
 ``` { .text .output }
 count    15.000
-mean      0.994
-std       0.004
-min       0.985
-25%       0.993
-50%       0.996
-75%       0.997
-max       0.998
+mean      0.997
+std       0.002
+min       0.993
+25%       0.996
+50%       0.997
+75%       0.998
+max       0.999
 ```
 <!-- /output -->
 
@@ -345,7 +347,7 @@ len(g), len(good)
 
 <!-- output -->
 ``` { .text .output }
-(15, 12)
+(15, 15)
 ```
 <!-- /output -->
 
@@ -426,7 +428,13 @@ bt.mineral.end_members(TC_bi, order_parameters={"Q": 0.2}).head(3)
 ```
 <!-- /output -->
 
-The phases available in each dataset (the [minerals reference](../api/minerals.md)
+Chlorite (`TC_chl`) needs this most: at the default `QAl = Q1 = Q4 = 0` its end-members are often
+strongly negative (clinochlore of −30 % or less for Fe-rich analyses), and `end_members()` warns about it.
+Pass the ordering you assume, e.g.
+`end_members(TC_chl, order_parameters={"QAl": 0.3, "Q1": 0.2, "Q4": 0.2})`, which moves the proportions towards the
+physical range. `Fe₂O₃` of the analysis enters as Fe³⁺ (end-member `f3clin`), as for the built-in `Chl`.
+
+The phases available in each dataset (the [a-x models page](../theory/thermocalc-ax.md#phase-sets)
 lists their end-members):
 
 ```python

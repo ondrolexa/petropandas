@@ -7,7 +7,7 @@ authors = [
     { name = "Ondrej Lexa", email = "lexa.ondrej@gmail.com" }
 ]
 keywords = ["metamorphic petrology", "mineral recalculations", "EPMA"]
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
@@ -27,6 +27,8 @@ Issues = "https://github.com/ondrolexa/petropandas/issues"
 
 [project.optional-dependencies]
 lab = ["jupyterlab"]
+# Not part of the dev group: CI and Read the Docs must work without MAGEMin
+magemin = ["magemin[plot]>=0.2"]
 tests = ["pytest", "pytest-cov"]
 docs = [
     # MkDocs NG: the maintained MkDocs 1.x fork (https://mkdocs-ng.org). Plugins

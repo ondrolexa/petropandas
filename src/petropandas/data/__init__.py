@@ -12,10 +12,6 @@ src = res.joinpath("bulk.csv")
 with importlib.resources.as_file(src) as f:
     bulk = pd.read_csv(f)
 
-src = res.joinpath("sazava.csv")
-with importlib.resources.as_file(src) as f:
-    sazava = pd.read_csv(f)
-
 src = res.joinpath("grt_profile.csv")
 with importlib.resources.as_file(src) as f:
     grt_profile = pd.read_csv(f)
@@ -71,6 +67,57 @@ src = res.joinpath("ague_vanharen1996.csv")
 with importlib.resources.as_file(src) as f:
     ague_vanharen1996 = pd.read_csv(f, dtype={"Label": str})
 
+# Benchmarks for `petropandas.thermobaro`, extracted from the publications cited in
+# the `source` and `locator` columns. `kind` says where `expected_T_C` comes
+# from: "printed" (in the paper), "secondary" (printed in a paper that quotes the
+# calibration) or "recomputed" (independent implementation, not petropandas).
+# `thermobaro.benchmark()` runs them; `options` is "key=value;key=value".
+src = res.joinpath("thermobaro_benchmarks.csv")
+with importlib.resources.as_file(src) as f:
+    thermobaro_benchmarks = pd.read_csv(f, dtype={"options": str})
+
+# Hodges and Spear (1982), Mt. Moosilauke: Tables 2 and 3 (garnet cations per
+# 12 O, biotite cations per 22 O) of seven garnet-biotite pairs and the
+# temperatures of Table 8 at 3.76 kbar for W_MgMn = 3500, 3000, 2000, 1000, 0 cal.
+src = res.joinpath("hodges_spear1982.csv")
+with importlib.resources.as_file(src) as f:
+    hodges_spear1982 = pd.read_csv(f)
+
+# Ferry and Spear (1978), Table 2A: experimental temperature (C) and ln K of
+# (Mg/Fe)garnet / (Mg/Fe)biotite at 2.07 kbar.
+src = res.joinpath("ferry_spear1978.csv")
+with importlib.resources.as_file(src) as f:
+    ferry_spear1978 = pd.read_csv(f)
+
+# ---------------------------------------------------------------------------
+# CIPW norm validation datasets, transcribed from the publications cited
+# below (rebuilt by scripts/extract_cipw_datasets.py). Values are reproduced
+# as printed; columns ``norm_*`` hold the norm the authors published.
+# ---------------------------------------------------------------------------
+
+# Al-Mishwat, A. T. (2015) CIPWFULL: a program for the CIPW norm.
+# Mathematical Geosciences 47, 441-453, doi:10.1007/s11004-014-9568-4,
+# Online Resource 5: 119 analyses of volcanic (V) and plutonic (P) rocks from
+# textbooks, with the CIPWFULL norm (Fe2O3/FeO adjusted by its own rule, so
+# compare with fe_adjust="none" only where both iron oxides are given).
+src = res.joinpath("cipw_almishwat2015.csv")
+with importlib.resources.as_file(src) as f:
+    cipw_almishwat2015 = pd.read_csv(f)
+
+# Al-Mishwat (2015), Online Resource 1: ten rocks normed with the measured
+# iron, all iron as Fe2O3 and all iron as FeO (column Fe_treatment).
+src = res.joinpath("cipw_almishwat2015_fe.csv")
+with importlib.resources.as_file(src) as f:
+    cipw_almishwat2015_fe = pd.read_csv(f)
+
+# Pruseth, K. L. (2009) An algorithm and program for the CIPW norm. Journal of
+# Earth System Science 118, 101-113, doi:10.1007/s12040-009-0010-1: the worked
+# examples (an iron-rich ultrabasic rock with the iron as analysed and
+# partitioned with Le Maitre, 1976, and the comparison with SINCLAS).
+src = res.joinpath("cipw_pruseth2009.csv")
+with importlib.resources.as_file(src) as f:
+    cipw_pruseth2009 = pd.read_csv(f)
+
 # Example laboratory reports for `petropandas.io` (synthetic values in the
 # exact layouts of Bureau Veritas and its predecessor ACME): paths, keyed by
 # file name, for use with `petropandas.io.read_bureau_veritas`.
@@ -82,12 +129,17 @@ __all__ = [
     "ague_vanharen1996",
     "avgpelite",
     "bulk",
+    "cipw_almishwat2015",
+    "cipw_almishwat2015_fe",
+    "cipw_pruseth2009",
+    "ferry_spear1978",
     "grant1986",
     "grt_profile",
+    "hodges_spear1982",
     "leitch_day1990",
     "minerals",
     "potdevin1993",
     "reports",
     "riverin_hodgson1980",
-    "sazava",
+    "thermobaro_benchmarks",
 ]

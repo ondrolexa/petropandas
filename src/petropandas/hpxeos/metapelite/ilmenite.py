@@ -71,7 +71,7 @@ class Ilmenite(Phase):
         {
             "name": "B",
             "capacity": 1.0,
-            "priority": ["Ti{4+}", "Fe{3+}", "Al{3+}", "Cr{3+}"],
+            "priority": ["Ti{4+}", "Fe{3+}", "Al{3+}", "Cr{3+}", "Mg{2+}", "Mn{2+}"],
         },
     ]
 

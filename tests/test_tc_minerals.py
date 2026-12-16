@@ -420,7 +420,7 @@ class TestTCBiotiteVariables:
 
     def test_site_fractions_match_phase_method(self):
         result = BI_DF.mineral.variables(TC_bi)
-        apfu = TC_bi._raw_apfu(BI_DF)
+        apfu = TC_bi.formula(BI_DF).ions
         expected = TC_bi.site_fractions(apfu)
         for col in expected.columns:
             assert result[col].tolist() == pytest.approx(expected[col].tolist())
@@ -432,7 +432,7 @@ class TestTCBiotiteVariables:
 
     def test_x_matches_fe_mg_ratio(self):
         result = BI_DF.mineral.variables(TC_bi)
-        apfu = TC_bi._raw_apfu(BI_DF)
+        apfu = TC_bi.formula(BI_DF).ions
         expected_x = apfu["Fe{2+}"] / (apfu["Fe{2+}"] + apfu["Mg{2+}"])
         assert result["x"].tolist() == pytest.approx(expected_x.tolist())
 

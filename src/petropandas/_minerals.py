@@ -14,14 +14,17 @@ occupancy rules, valence-splitting method, and end-member algorithm.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
-from typing import ClassVar
+from typing import ClassVar, Self
 
 import numpy as np
 import pandas as pd
 
-from petropandas import _calc
+from petropandas import _calc, _units, ima
 from petropandas._calc import _score_trapezoidal  # noqa: F401  (re-exported)
+from petropandas._core import MW, _oxide_cols
+from petropandas._formula import Formula
 
 # ---------------------------------------------------------------------------
 # Base class
@@ -40,10 +43,44 @@ class Mineral:
     name: str = "Unknown"
     abbreviation: str = ""
     n_oxygens: int | float = 0
+    #: oxygens against which ``charge_balance`` is scored; ``None`` means ``n_oxygens``
+    charge_basis: int | float | None = None
     ideal_cations: int | float | None = None
+    #: normalise on this number of cations instead of ``n_oxygens`` (minerals whose oxygens
+    #: are not all measured: carbonates, apatite)
+    n_cations: int | float | None = None
+    #: normalise on this number of positive charges instead of ``n_oxygens`` (chlorite: 28)
+    charge_normalisation: int | float | None = None
+    #: oxygens of the formula with its water, used instead of ``n_oxygens`` for analyses with
+    #: H2O > 0 (hydrous minerals only; ``n_oxygens`` stays the anhydrous basis)
+    n_oxygens_hydrous: int | float | None = None
+    #: the water sits in channels on top of the formula (cordierite): H2O is left out of the
+    #: ``n_oxygens`` basis and only adds ``H{+}``
+    channel_water: ClassVar[bool] = False
     valence_splits: ClassVar[list[dict]] = []
     site_definitions: ClassVar[list[dict]] = []
     analytical_total_range: tuple[float, float] = (98.5, 101.5)
+    #: the mineral can carry F and Cl on its anion site: ``Formula.total`` then adds them to the
+    #: oxide sum and subtracts their oxygen equivalent (O ≡ F,Cl), as microprobe totals are reported
+    halogens: bool = False
+
+    #: Keyword arguments accepted by ``Mineral(**kwargs)`` — kept in sync
+    #: with the class attributes above so a typo raises instead of
+    #: silently creating a stray attribute.
+    #: Fe³⁺ strategy. ``None`` keeps the mineral's own ``valence_splits`` (Droop or
+    #: Schumacher). ``"droop"`` and ``"schumacher"`` choose the estimate, ``"none"``
+    #: takes all iron as Fe²⁺ (Fe³⁺ of an analysed Fe2O3 is added to it, as the
+    #: published thermobarometers do), a number in [0, 1] fixes Fe³⁺/Fe(total), and
+    #: ``"charge_balance"`` (pyroxenes) takes Fe³⁺ from the charge balance of
+    #: Al, Na, Cr and Ti (Papike et al. 1974).
+    fe3: str | float | None = None
+
+    #: Distribution of Mg and Fe²⁺ over the sites for ``Formula.site_fractions``
+    #: (pyroxenes): ``"random"``, ``"exchange"`` or ``"ordered"``.
+    occupancy: str | None = None
+
+    _FE3_STRATEGIES: ClassVar = ("droop", "schumacher", "none", "charge_balance")
+    _OCCUPANCIES: ClassVar = ("random", "exchange", "ordered")
 
     #: Keyword arguments accepted by ``Mineral(**kwargs)`` — kept in sync
     #: with the class attributes above so a typo raises instead of
@@ -54,9 +91,15 @@ class Mineral:
             "abbreviation",
             "n_oxygens",
             "ideal_cations",
+            "n_cations",
+            "charge_normalisation",
+            "n_oxygens_hydrous",
             "valence_splits",
             "site_definitions",
             "analytical_total_range",
+            "halogens",
+            "fe3",
+            "occupancy",
         }
     )
 
@@ -67,14 +110,90 @@ class Mineral:
             raise TypeError(msg)
         for key, val in kwargs.items():
             setattr(self, key, val)
+        self._overrides = dict(kwargs)
+        self._validate_strategies()
+        self._frozen = True
+
+    def __setattr__(self, key: str, value: object) -> None:
+        if self.__dict__.get("_frozen"):
+            msg = (
+                f"{type(self).__name__} instances are immutable; "
+                f"use .variant({key}=...) to get a changed copy"
+            )
+            raise AttributeError(msg)
+        object.__setattr__(self, key, value)
+
+    def _validate_strategies(self) -> None:
+        fe3 = self.fe3
+        if fe3 is None:
+            pass
+        elif isinstance(fe3, str):
+            if fe3 not in self._FE3_STRATEGIES:
+                msg = f"Unknown fe3 {fe3!r} (supported: {', '.join(self._FE3_STRATEGIES)} or a number)"
+                raise ValueError(msg)
+        elif isinstance(fe3, bool) or not 0.0 <= float(fe3) <= 1.0:
+            msg = f"fe3 must be a strategy name or a Fe3+/Fe(total) in [0, 1], not {fe3!r}"
+            raise ValueError(msg)
+        if self.occupancy is not None and self.occupancy not in self._OCCUPANCIES:
+            msg = f"Unknown occupancy {self.occupancy!r} (supported: {', '.join(self._OCCUPANCIES)})"
+            raise ValueError(msg)
+
+    def variant(self, **changes: object) -> Self:
+        """A copy with the given fields changed, e.g. ``Grt.variant(fe3="none")``.
+
+        Mineral instances are immutable configuration objects: a variant is a
+        new instance that differs in the named fields (strategies such as
+        ``fe3`` and ``occupancy``, or any other field), so one object fully
+        describes a recalculation.
+
+        Args:
+            **changes: Fields to change: ``fe3`` (``"droop"``, ``"schumacher"``, ``"none"``,
+                ``"charge_balance"`` or a Fe3+/Fe(total) number in [0, 1]), ``occupancy``
+                (``"random"``, ``"exchange"``, ``"ordered"``), ``n_oxygens``, ``n_cations``,
+                ``ideal_cations``, ``site_definitions``, ... Amphibole takes ``fe3_method``
+                instead of ``fe3``.
+
+        Returns:
+            A new instance of the same class; the original is unchanged.
+
+        Raises:
+            TypeError: For an unknown field.
+            ValueError: For an unknown strategy name or a ratio outside [0, 1].
+
+        Examples:
+            >>> Grt.variant(fe3="none")          # all iron as Fe2+
+            >>> Bt.variant(n_oxygens=12, fe3=0.25)
+        """
+        if (
+            "n_oxygens" in changes
+            and "n_oxygens_hydrous" not in changes
+            and self.n_oxygens_hydrous is not None
+        ):
+            # a changed anhydrous basis (e.g. doubled formula) scales the hydrous one
+            factor = changes["n_oxygens"] / self.n_oxygens  # type: ignore[operator]
+            changes["n_oxygens_hydrous"] = self.n_oxygens_hydrous * factor
+        return type(self)(**{**self._overrides, **changes})
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            type(self) is type(other) and self._overrides == other._overrides  # type: ignore[attr-defined]
+        )
+
+    def __hash__(self) -> int:
+        return hash((type(self), repr(sorted(self._overrides.items(), key=str))))
 
     def __str__(self) -> str:
         return self.abbreviation
 
     def __repr__(self) -> str:
+        strategy = "".join(
+            f" {k}={self._overrides[k]!r}"
+            for k in ("fe3", "fe3_method", "occupancy", "end_member_method")
+            if k in self._overrides
+        )
         return (
             f"{self.name}[{self.abbreviation}] "
-            f"cations={self.ideal_cations} n_oxygens={self.n_oxygens}"
+            f"cations={self.ideal_cations} n_oxygens={self.n_oxygens}{strategy}"
         )
 
     # -- public API ----------------------------------------------------------
@@ -94,31 +213,102 @@ class Mineral:
         """
         return oxide_df
 
-    def _raw_apfu(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
-        """Compute raw element APFU with valence splits and ion-named columns.
+    def _normalise(self, oxides: pd.DataFrame) -> pd.DataFrame:
+        """Cations per formula unit on the mineral's basis, before the valence split.
 
-        This is the internal APFU calculation before site allocation.
-        Use `apfu` for site-filtered APFU or
-        `site_allocations` for full site details.
+        Hook: the default fixes ``n_oxygens``, ``n_cations`` or, with ``charge_normalisation``,
+        the number of positive charges (chlorite: 28). Columns are named by the valence of the
+        oxide, so FeO gives ``Fe{2+}`` and Fe2O3 ``Fe{3+}``.
+        """
+        if self.charge_normalisation is not None:
+            moles = _calc.to_apfu_by_charge(
+                oxides, target_charges=float(self.charge_normalisation), units="wt%"
+            )
+            return moles.rename(
+                columns={c: _calc._oxide_to_ion_col(c) for c in moles.columns}
+            )
+        if self.n_cations is not None:
+            return _calc.to_apfu(oxides, n_cations=self.n_cations, units="wt%")
+        return _calc.to_apfu(oxides, n_oxygens=self.n_oxygens, units="wt%")
+
+    def formula(self, df: pd.DataFrame, units: str | None = None) -> Formula:
+        """Compute the structural formula of the analyses in *df* once.
+
+        This is the single place that preprocesses, normalises, splits Fe³⁺
+        and allocates sites; ``apfu``, ``site_allocations``, ``end_members``,
+        the stoichiometry checks, hpxeos phases and the thermobarometer inputs
+        all read the returned `Formula`.
 
         Args:
             df: DataFrame with oxide columns.
-            units: Current units (``"wt%"`` or ``"moles"``).
+            units: ``"wt%"`` or ``"moles"``; by default ``df.attrs["petro_units"]``,
+                else wt%. Columns recorded in ppm or ppb are scaled to wt%.
 
         Returns:
-            DataFrame with ion-named columns (e.g. ``"Si{4+}"``, ``"Fe{2+}"``).
+            [`Formula`][petropandas._formula.Formula] with one row per analysis.
         """
-        oxide_df = df if units == "wt%" else _calc.to_oxides(df)
-        work = self._preprocess_oxides(oxide_df)
-        apfu_df = _calc.to_apfu(work, n_oxygens=self.n_oxygens, units="wt%")
-        return self._apply_valence_splits(apfu_df)
+        units = units or df.attrs.get("petro_units", "wt%")
+        if units == "wt%":
+            df = _units.to_wt(df)
+        ox = df if units == "wt%" else _calc.to_oxides(df)
+        total = ox[_oxide_cols(ox)].sum(axis=1)
+        if self.halogens:
+            hal = [c for c in ("F", "Cl") if c in ox.columns]
+            if hal:
+                total = (
+                    total
+                    + ox[hal]
+                    .apply(pd.to_numeric, errors="coerce")
+                    .fillna(0.0)
+                    .sum(axis=1)
+                    - _calc.oxygen_equivalent(ox)
+                )
+        work = self._preprocess_oxides(ox)
+        hydrous = "H2O" in work.columns and (
+            self.n_oxygens_hydrous is not None or self.channel_water
+        )
+        anhydrous = work.drop(columns="H2O") if hydrous else work
+        raw = self._normalise(anhydrous)
+        ions = self._apply_valence_splits(raw)
+        if hydrous:
+            raw, ions = self._add_water(work, raw, ions)
+        return Formula(self, work, total, raw, ions, self._allocate_sites(ions))
 
-    @staticmethod
-    def _col(df: pd.DataFrame, name: str) -> pd.Series:
-        """Return column *name* from *df*, or a zero-filled Series if absent."""
-        return df[name] if name in df.columns else pd.Series(0.0, index=df.index)
+    def _add_water(
+        self, oxides: pd.DataFrame, raw: pd.DataFrame, ions: pd.DataFrame
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Put analyses with H2O > 0 on the hydrous oxygen basis and add ``H{+}``.
 
-    def apfu(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+        With ``channel_water`` the basis stays as it is and only ``H{+}`` is added.
+
+        The cations (and their valence split) are calculated on the anhydrous basis,
+        then scaled by the ratio of the hydrous to the anhydrous normalisation.
+        Analyses without water are left unchanged.
+        """
+        water = (
+            pd.to_numeric(oxides["H2O"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        )
+        others = [c for c in _oxide_cols(oxides) if c != "H2O"]
+        moles = _calc._get_moles(oxides[others], "wt%")
+        per = pd.Series({c: _calc._oxygens_per(c) for c in others}, dtype=float)
+        oxygen = moles[others].mul(per).sum(axis=1)
+        h2o = water / MW("H2O")
+        if self.channel_water:
+            factor = pd.Series(1.0, index=ions.index)
+            hydrogen = (2.0 * h2o * self.n_oxygens / oxygen).where(h2o > 0, 0.0)
+        else:
+            ratio = self.n_oxygens_hydrous / self.n_oxygens
+            total = oxygen + h2o
+            factor = (ratio * oxygen / total).where(h2o > 0, 1.0)
+            hydrogen = (2.0 * h2o * ratio * self.n_oxygens / total).where(h2o > 0, 0.0)
+        raw, ions = raw.mul(factor, axis=0), ions.mul(factor, axis=0)
+        raw["H{+}"] = hydrogen
+        ions["H{+}"] = hydrogen
+        return raw, ions
+
+    _col = staticmethod(_calc.ion)
+
+    def apfu(self, df: pd.DataFrame, units: str | None = None) -> pd.DataFrame:
         """Compute element APFU from site allocations, excluding remainder.
 
         Only cations that were assigned to crystallographic sites are
@@ -136,14 +326,11 @@ class Mineral:
             ordered by decreasing charge then increasing ionic radius (T-site
             cations first, through M-site, to large A/B/X-site cations last).
         """
-        sf = self.site_allocations(df, units)
-        cation_cols = [c for c in sf.columns if c[1] != "_unallocated"]
-        if not cation_cols:
-            return pd.DataFrame(index=sf.index)
-        result = sf[cation_cols].T.groupby(level=1).sum().T
-        return _calc.sort_apfu_columns(result)
+        return self.formula(df, units).apfu()
 
-    def site_allocations(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def site_allocations(
+        self, df: pd.DataFrame, units: str | None = None
+    ) -> pd.DataFrame:
         """Compute site allocations with hierarchical (site, cation) columns.
 
         Args:
@@ -155,32 +342,74 @@ class Mineral:
             ``("Z", "Si{4+}")``, ``("X", "Fe{2+}")``) and
             ``(site, "_unallocated")`` columns.
         """
-        elem_apfu = self._raw_apfu(df, units)
-        return self._allocate_sites(elem_apfu)
+        return self.formula(df, units).site_allocations()
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def end_members(
+        self, df: pd.DataFrame, units: str | None = None, **kwargs: object
+    ) -> pd.DataFrame:
         """Compute end-member proportions as percentages.
-
-        Base implementation raises; subclasses that support end-member
-        calculations override this method.
 
         Args:
             df: DataFrame with oxide columns.
             units: Current units (``"wt%"`` or ``"moles"``).
+            **kwargs: Passed to the mineral's algorithm (e.g. ``order_parameters``
+                of hpxeos phases).
 
         Returns:
             DataFrame of end-member percentages.
 
         Raises:
-            NotImplementedError: If the subclass does not define end-members.
+            NotImplementedError: If the mineral does not define end-members.
         """
+        return self.formula(df, units).end_members(**kwargs)
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        """End-member percentages from a computed `Formula`; subclasses override."""
         msg = f"{type(self).__name__} does not define end-member calculations"
         raise NotImplementedError(msg)
+
+    def _site_fractions(self, f: Formula, **kwargs: object) -> pd.DataFrame:
+        msg = f"{type(self).__name__} does not define site fractions"
+        raise NotImplementedError(msg)
+
+    def check_stoichiometry(
+        self, df: pd.DataFrame, units: str | None = None
+    ) -> pd.DataFrame:
+        """Stoichiometry criteria scored 0 (impossible) to 1 (perfect), see `Formula.check`.
+
+        Args:
+            df: DataFrame of oxide analyses of this mineral.
+            units: ``"wt%"`` or ``"moles"``; default from ``df.attrs``.
+
+        Returns:
+            DataFrame with one column per criterion (``analytical_total``,
+            ``cation_deviation``, ``charge_balance``, ``fe3+_validity``,
+            ``site_vacancies``, ``leftover_cations``, ``tetrahedral_fill``);
+            criteria the mineral does not define are dropped.
+        """
+        return self.formula(df, units).check()
+
+    def stoichiometry_quality(
+        self, df: pd.DataFrame, units: str | None = None
+    ) -> pd.Series:
+        """Overall stoichiometry quality in [0, 1], see `Formula.quality`.
+
+        Args:
+            df: DataFrame of oxide analyses of this mineral.
+            units: ``"wt%"`` or ``"moles"``; default from ``df.attrs``.
+
+        Returns:
+            Series with the mean of the ``cation_deviation``, ``site_vacancies``
+            and ``leftover_cations`` scores, 1 being a perfect analysis.
+        """
+        return self.formula(df, units).quality()
 
     # -- internal helpers ----------------------------------------------------
 
     def _apply_valence_splits(self, apfu: pd.DataFrame) -> pd.DataFrame:
-        """Apply each valence split in sequence to the APFU DataFrame."""
+        """Apply the Fe³⁺ strategy, or each of the mineral's own valence splits in sequence."""
+        if self.fe3 is not None and "Fe{2+}" in apfu.columns:
+            return self._split_fe(apfu)
         result = apfu.copy()
         for split in self.valence_splits:
             element = split["element"]
@@ -204,6 +433,35 @@ class Mineral:
             except KeyError:
                 pass
         return result
+
+    def _split_fe(self, apfu: pd.DataFrame) -> pd.DataFrame:
+        """Split iron by the ``fe3`` strategy (all iron is first pooled as Fe²⁺)."""
+        fe3 = self.fe3
+        if fe3 in ("droop", "schumacher"):
+            split = {"element": "Fe", "method": fe3}
+            return _calc.split_valence(
+                apfu,
+                element="Fe",
+                method=fe3,
+                n_oxygens=split.get("n_oxygens", self.n_oxygens),
+                ideal_cations=self.ideal_cations,
+            )
+        merged = _calc.fe3_merged(apfu)
+        if fe3 == "none":
+            return merged
+        if fe3 == "charge_balance":
+            amount = _calc.fe3_charge_balance(merged, self._tetrahedral_capacity())
+            out = merged.copy()
+            out["Fe{2+}"] = merged["Fe{2+}"] - amount
+            out["Fe{3+}"] = amount
+            return out
+        return _calc.split_valence_by_ratio(merged, float(fe3))
+
+    def _tetrahedral_capacity(self) -> float:
+        for site in self.site_definitions:
+            if site["name"] in ("T", "Z"):
+                return float(site["capacity"])
+        return 2.0
 
     def _allocate_sites(self, elem_apfu: pd.DataFrame) -> pd.DataFrame:
         """Sequentially allocate element APFU to crystallographic sites.
@@ -243,30 +501,63 @@ class Mineral:
 class Garnet(Mineral):
     """Garnet group — 12 oxygens, 8 cations.
 
-    Sites: Z(3.0), Y(2.0), X(3.0).
+    Sites: Z(3.0), Y(2.0), X(3.0). End-members: Pyrope, Almandine, Spessartine,
+    Grossular, Andradite, Uvarovite.
+
+    The way the end-members are obtained is the field `end_member_method`:
+
+    * ``"sequential"`` (default): Locock (2008) sequential allocation, Cr and Fe³⁺
+      (from the Droop split) first, then Ca, then the X site.
+    * ``"matrix"``: all six end-members at once by least-squares matrix inversion on the
+      cations with total iron (Walters 2022, Locock 2008), so Andradite (Y = Fe³⁺) and
+      Grossular (Y = Al) are told apart without a Fe³⁺ estimate; the Fe³⁺ and Cr³⁺
+      end-members can come out differently.
+
+    Change it with ``Grt.variant(end_member_method="matrix")``.
     """
 
     name = "Garnet"
     abbreviation = "Grt"
     n_oxygens = 12
     ideal_cations = 8
+    #: ``"sequential"`` or ``"matrix"``, see the class docstring.
+    end_member_method: str = "sequential"
+
+    _FIELDS = Mineral._FIELDS | {"end_member_method"}
+    _END_MEMBER_METHODS: ClassVar = ("sequential", "matrix")
+
+    def _validate_strategies(self) -> None:
+        super()._validate_strategies()
+        if self.end_member_method not in self._END_MEMBER_METHODS:
+            msg = (
+                f"Unknown end_member_method {self.end_member_method!r} "
+                f"(supported: {', '.join(self._END_MEMBER_METHODS)})"
+            )
+            raise ValueError(msg)
+
     analytical_total_range = (99.0, 101.0)
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "Z", "capacity": 3.0, "priority": ["Si{4+}", "Al{3+}"]},
         {
-            "name": "Y",
-            "capacity": 2.0,
-            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{3+}"],
-        },
-        {
             "name": "X",
             "capacity": 3.0,
-            "priority": ["Fe{2+}", "Mg{2+}", "Ca{2+}", "Mn{2+}"],
+            "priority": ["Ca{2+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+        },
+        {
+            "name": "Y",
+            "capacity": 2.0,
+            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{3+}", "Mg{2+}", "Fe{2+}"],
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        """Garnet end-member proportions (%) by the mineral's `end_member_method`."""
+        if self.end_member_method == "matrix":
+            return self._end_members_matrix(f)
+        return self._end_members_sequential(f)
+
+    def _end_members_sequential(self, f: Formula) -> pd.DataFrame:
         """Garnet end-member proportions via Locock (2008) sequential allocation (%).
 
         Uses Droop (1987) Fe³⁺ estimate and allocates end-members in order:
@@ -277,7 +568,7 @@ class Garnet(Mineral):
 
         All fractions normalized to sum to 100%.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         ca = self._col(elem_apfu, "Ca{2+}").clip(lower=0)
@@ -305,38 +596,11 @@ class Garnet(Mineral):
 
         # Normalize to 100%
         total = uvr + adr + grs + prp + alm + sps
-        total_safe = total.replace(0, 1)
-
-        result = pd.DataFrame(index=idx)
-        result["Prp"] = (prp / total_safe * 100).where(total > 0, 0.0)
-        result["Alm"] = (alm / total_safe * 100).where(total > 0, 0.0)
-        result["Sps"] = (sps / total_safe * 100).where(total > 0, 0.0)
-        result["Grs"] = (grs / total_safe * 100).where(total > 0, 0.0)
-        result["Adr"] = (adr / total_safe * 100).where(total > 0, 0.0)
-        result["Uvr"] = (uvr / total_safe * 100).where(total > 0, 0.0)
-        return result
-
-
-Grt = Garnet()
-
-
-# ---------------------------------------------------------------------------
-# GarnetFe3 — X₃Y₂Z₃O₁₂  (12 oxygens, Fe³⁺-aware)
-# ---------------------------------------------------------------------------
-
-
-class GarnetFe3(Garnet):
-    """Garnet with Fe³⁺/Cr³⁺ end-members — 12 oxygens, 8 cations.
-
-    Extends `Garnet` with Andradite and Uvarovite via the matrix
-    inversion method (Walters 2022, Locock 2008).
-
-    End-members: Pyrope, Almandine, Spessartine, Grossular,
-    Andradite, Uvarovite.
-    """
-
-    name = "GarnetFe3"
-    abbreviation = "GrtFe3"
+        return _calc.normalize_end_members(
+            {"Prp": prp, "Alm": alm, "Sps": sps, "Grs": grs, "Adr": adr, "Uvr": uvr},
+            total,
+            idx,
+        )
 
     # Ideal moles of each cation per formula unit (7 × 6 matrix).
     _ENDMEMBER_NAMES: ClassVar = ["Prp", "Alm", "Sps", "Grs", "Adr", "Uvr"]
@@ -353,16 +617,15 @@ class GarnetFe3(Garnet):
         dtype=float,
     ).T  # shape (7, 6)
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
-        """Garnet end-members via matrix inversion (%).
+    def _end_members_matrix(self, f: Formula) -> pd.DataFrame:
+        """Garnet end-members via matrix inversion (%), `end_member_method="matrix"`.
 
         Uses bulk Fe (not Fe²⁺/Fe³⁺ split) so the matrix can
         distinguish Andradite (Y=Fe³⁺) from Grossular (Y=Al).
         """
         from petropandas._core import _element_of
 
-        oxide_df = df if units == "wt%" else _calc.to_oxides(df)
-        apfu = _calc.to_apfu(oxide_df, n_oxygens=self.n_oxygens)
+        apfu = f.ions_raw
 
         # Total Fe (FeO in input = all iron as Fe²⁺ equivalent)
         fe_cols = [c for c in apfu.columns if _element_of(c) == "Fe"]
@@ -396,7 +659,7 @@ class GarnetFe3(Garnet):
         return result
 
 
-GrtFe3 = GarnetFe3()
+Grt = Garnet()
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +671,9 @@ class Feldspar(Mineral):
     """Feldspar — 8 oxygens.
 
     Sites: T(4.0), M(1.0).
+
+    ``Fsp`` is the generic (ternary or unidentified) feldspar; ``Pl`` and ``Kfs`` are
+    named instances with identical calculations, so use the one that labels your phase.
     """
 
     name = "Feldspar"
@@ -421,9 +687,9 @@ class Feldspar(Mineral):
         {"name": "M", "capacity": 1.0, "priority": ["Ca{2+}", "Na{+}", "K{+}"]},
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Feldspar end-member proportions from M-site (%)."""
-        sf = self.site_allocations(df, units)
+        sf = f.sites
         m_cols = [c for c in sf.columns if c[0] == "M" and c[1] != "_unallocated"]
         m_total = sf[m_cols].sum(axis=1)
 
@@ -444,7 +710,104 @@ Fsp = Feldspar()
 # ---------------------------------------------------------------------------
 
 
-class Clinopyroxene(Mineral):
+_PX_SITES = {
+    "T": 2.0,
+    "M1": 1.0,
+    "M2": 1.0,
+}
+
+
+class _PyroxeneSites:
+    """Occupancy of the T, M1 and M2 sites of a pyroxene (mixed into `Cpx` and `Opx`).
+
+    `Mineral.site_allocations` fills the sites by a fixed priority list, the fully
+    *ordered* limit. ``Formula.site_fractions`` returns the occupancy by the
+    mineral's ``occupancy`` scheme, as the pyroxene thermobarometers need it
+    (Wood and Banno 1973, eqs. 24-25): Si and then Al(IV) fill T; Al(VI), Ti, Cr
+    and Fe³⁺ go to M1; Ca, Na and Mn to M2; Mg and Fe²⁺ fill what is left of M1
+    and M2 at the Mg# of the analysis, distributed as ``occupancy`` says:
+    ``"random"`` (same Mg# on both sites, the default), ``"exchange"`` (the ideal
+    two-site equilibrium ``dG = 7000 - 2.4 T`` cal of Wood and Banno 1973 p. 114,
+    orthopyroxene only, needs a temperature) or ``"ordered"`` (M1 takes Mg first,
+    M2 Fe²⁺ first). The Fe³⁺/Fe²⁺ split is the mineral's ``fe3`` strategy.
+    """
+
+    def _site_fractions(
+        self,
+        f: Formula,
+        *,
+        temperature_c: float | np.ndarray | pd.Series | None = None,
+    ) -> pd.DataFrame:
+        """Occupancy of T, M1 and M2 in formula units, plus a ``(site, "_vacancy")`` column per site.
+
+        Args:
+            f: Formula of this mineral.
+            temperature_c: Temperature in °C for ``occupancy="exchange"``: scalar, array-like or Series.
+        """
+        scheme = self.occupancy or "random"
+        if scheme == "exchange":
+            if self.abbreviation != "Opx":
+                msg = "occupancy='exchange' is the Wood and Banno (1973) orthopyroxene exchange and is not defined for Cpx"
+                raise ValueError(msg)
+            if temperature_c is None:
+                msg = "occupancy='exchange' needs temperature_c"
+                raise ValueError(msg)
+        c = f.ions
+        n = len(c)
+
+        def ion(name: str) -> np.ndarray:
+            return _calc.ion(c, name).to_numpy(dtype=float)
+
+        si, al = ion("Si{4+}"), ion("Al{3+}")
+        ti, cr = ion("Ti{4+}"), ion("Cr{3+}")
+        ca, na, mn = ion("Ca{2+}"), ion("Na{+}"), ion("Mn{2+}")
+        mg = ion("Mg{2+}")
+        fe3_, fe2 = ion("Fe{3+}"), ion("Fe{2+}")
+        al_iv = np.clip(2.0 - si, 0.0, al)
+        al_vi = al - al_iv
+        free1 = np.clip(1.0 - al_vi - ti - cr - fe3_, 0.0, None)
+        free2 = np.clip(1.0 - ca - na - mn, 0.0, None)
+        share = mg + fe2
+        free = free1 + free2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            # Mg and Fe2+ fill the room the other cations leave, at the Mg# of the analysis
+            # (the filled-site assumption of Wood and Banno 1973); a surplus or shortfall of
+            # the other cations shows as a vacancy, not as Mg or Fe2+.
+            mgn = np.where(share > 0, mg / share, 0.0)
+            mg_eff = mgn * free
+            if scheme == "random":
+                mg1 = mgn * free1
+            elif scheme == "exchange":
+                t_k = (
+                    np.broadcast_to(np.asarray(temperature_c, dtype=float), n) + 273.15
+                )
+                mg1 = _calc.mg_on_m1_exchange(free1, free2, mg_eff, t_k)
+            else:
+                mg1 = np.minimum(mg_eff, free1)
+        mg2 = mg_eff - mg1
+        cols = {
+            ("T", "Si{4+}"): np.minimum(si, 2.0),
+            ("T", "Al{3+}"): al_iv,
+            ("M1", "Al{3+}"): al_vi,
+            ("M1", "Ti{4+}"): ti,
+            ("M1", "Cr{3+}"): cr,
+            ("M1", "Fe{3+}"): fe3_,
+            ("M1", "Mg{2+}"): mg1,
+            ("M1", "Fe{2+}"): free1 - mg1,
+            ("M2", "Ca{2+}"): ca,
+            ("M2", "Na{+}"): na,
+            ("M2", "Mn{2+}"): mn,
+            ("M2", "Mg{2+}"): mg2,
+            ("M2", "Fe{2+}"): free2 - mg2,
+        }
+        out = pd.DataFrame(cols, index=c.index)
+        for site, cap in _PX_SITES.items():
+            out[(site, "_vacancy")] = cap - out[site].sum(axis=1)
+        out.columns = pd.MultiIndex.from_tuples(out.columns)
+        return out
+
+
+class Clinopyroxene(_PyroxeneSites, Mineral):
     """Clinopyroxene — 6 oxygens, 4 cations.
 
     Sites: T(2.0), M1(1.0), M2(1.0).
@@ -472,11 +835,11 @@ class Clinopyroxene(Mineral):
         {
             "name": "M2",
             "capacity": 1.0,
-            "priority": ["Ca{2+}", "Na{+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+            "priority": ["Ca{2+}", "Na{+}", "K{+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Clinopyroxene end-members via IMA sequential allocation (%).
 
         Strict allocation hierarchy (Morimoto 1988):
@@ -487,7 +850,7 @@ class Clinopyroxene(Mineral):
 
         All fractions are normalized to sum to 100%.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         si = self._col(elem_apfu, "Si{4+}")
@@ -524,20 +887,14 @@ class Clinopyroxene(Mineral):
 
         # --- 5. Normalize to 100% ---
         raw = krs + ae + jd + cats + wo + di + hd + en + fs
-        raw_safe = raw.replace(0, 1)
-
-        result = pd.DataFrame(index=idx)
-
-        result["Jd"] = (jd / raw_safe * 100).where(raw > 0, 0.0)
-        result["Ae"] = (ae / raw_safe * 100).where(raw > 0, 0.0)
-        result["Di"] = (di / raw_safe * 100).where(raw > 0, 0.0)
-        result["Hd"] = (hd / raw_safe * 100).where(raw > 0, 0.0)
-        result["Kosmochlor"] = (krs / raw_safe * 100).where(raw > 0, 0.0)
-        result["CaTs"] = (cats / raw_safe * 100).where(raw > 0, 0.0)
-        result["Wo"] = (wo / raw_safe * 100).where(raw > 0, 0.0)
-        result["En"] = (en / raw_safe * 100).where(raw > 0, 0.0)
-        result["Fs"] = (fs / raw_safe * 100).where(raw > 0, 0.0)
-        return result
+        return _calc.normalize_end_members(
+            {
+                "Jd": jd, "Ae": ae, "Di": di, "Hd": hd, "Kosmochlor": krs,
+                "CaTs": cats, "Wo": wo, "En": en, "Fs": fs,
+            },
+            raw,
+            idx,
+        )  # fmt: skip
 
 
 Cpx = Clinopyroxene()
@@ -548,7 +905,7 @@ Cpx = Clinopyroxene()
 # ---------------------------------------------------------------------------
 
 
-class Orthopyroxene(Mineral):
+class Orthopyroxene(_PyroxeneSites, Mineral):
     """Orthopyroxene — 6 oxygens, 4 cations.
 
     Sites: T(2.0), M1(1.0), M2(1.0).
@@ -571,13 +928,13 @@ class Orthopyroxene(Mineral):
         {
             "name": "M2",
             "capacity": 1.0,
-            "priority": ["Ca{2+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+            "priority": ["Ca{2+}", "Na{+}", "K{+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Orthopyroxene end-members via sequential allocation (%)."""
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         result = pd.DataFrame(index=elem_apfu.index)
         pool = elem_apfu.copy()
 
@@ -652,8 +1009,10 @@ class Muscovite(Mineral):
     name = "Muscovite"
     abbreviation = "Ms"
     n_oxygens = 11
+    n_oxygens_hydrous = 12
     ideal_cations = 7
-    analytical_total_range = (94.0, 97.0)
+    analytical_total_range = (94.0, 98.0)
+    halogens = True
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 4.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -665,17 +1024,25 @@ class Muscovite(Mineral):
         {
             "name": "O",
             "capacity": 2.0,
-            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{2+}", "Mg{2+}", "Mn{2+}"],
+            "priority": [
+                "Al{3+}",
+                "Ti{4+}",
+                "Cr{3+}",
+                "Fe{3+}",
+                "Fe{2+}",
+                "Mg{2+}",
+                "Mn{2+}",
+            ],
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Dioctahedral mica end-members via MinPlot algorithm (%).
 
         Returns Al-Celadonite, Fe-Al-Celadonite, Pyrophyllite,
         Margarite, Paragonite, Muscovite, and Trioctahedral component.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         si = self._col(elem_apfu, "Si{4+}")
@@ -752,30 +1119,36 @@ class Biotite(Mineral):
     name = "Biotite"
     abbreviation = "Bt"
     n_oxygens = 11
+    n_oxygens_hydrous = 12
     ideal_cations = 7
-    analytical_total_range = (94.0, 97.0)
+    analytical_total_range = (94.0, 98.0)
+    halogens = True
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 4.0, "priority": ["Si{4+}", "Al{3+}"]},
-        {
-            "name": "I",
-            "capacity": 1.0,
-            "priority": ["K{+}", "Na{+}", "Ba{2+}"],
-        },
+        {"name": "I", "capacity": 1.0, "priority": ["K{+}", "Na{+}", "Ba{2+}"]},
         {
             "name": "O",
             "capacity": 3.0,
-            "priority": ["Mg{2+}", "Fe{2+}", "Al{3+}", "Ti{4+}", "Cr{3+}", "Mn{2+}"],
+            "priority": [
+                "Mg{2+}",
+                "Fe{2+}",
+                "Al{3+}",
+                "Ti{4+}",
+                "Cr{3+}",
+                "Fe{3+}",
+                "Mn{2+}",
+            ],
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Trioctahedral mica end-members via MinPlot algorithm (%).
 
         Returns Phlogopite, Annite, Eastonite, Siderophyllite,
         and Dioctahedral component.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         si = self._col(elem_apfu, "Si{4+}")
@@ -825,7 +1198,7 @@ Bt = Biotite()
 
 
 class Staurolite(Mineral):
-    """Staurolite — 48 oxygens.
+    """Staurolite — 46 oxygens (48 with analysed H2O).
 
     Sites: T(8.0, Si+Al), M(18.0, Al-dominated octahedral: Al/Ti/Cr), Y(4.0,
     divalent-cation "Fe site": Zn/Mn/Fe²⁺/Mg — historically named for its
@@ -839,13 +1212,18 @@ class Staurolite(Mineral):
 
     name = "Staurolite"
     abbreviation = "St"
-    n_oxygens = 48
+    n_oxygens = 46
+    n_oxygens_hydrous = 48
     ideal_cations = 29.5
     analytical_total_range = (99.0, 101.0)
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 8.0, "priority": ["Si{4+}", "Al{3+}"]},
-        {"name": "M", "capacity": 18.0, "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}"]},
+        {
+            "name": "M",
+            "capacity": 18.0,
+            "priority": ["Al{3+}", "Ti{4+}", "Cr{3+}", "Fe{3+}"],
+        },
         {
             "name": "Y",
             "capacity": 4.0,
@@ -853,9 +1231,9 @@ class Staurolite(Mineral):
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Staurolite end-member proportions from R²⁺ occupancy (%)."""
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         fe = self._col(elem_apfu, "Fe{2+}")
@@ -864,13 +1242,14 @@ class Staurolite(Mineral):
         mn = self._col(elem_apfu, "Mn{2+}")
         r2_total = fe + mg + zn + mn
 
-        result = pd.DataFrame(index=idx)
-        r2_safe = r2_total.replace(0, 1)
-        result["Fe-Staurolite"] = (fe / r2_safe * 100).where(r2_total > 0, 0.0)
-        result["Mg-Staurolite"] = (mg / r2_safe * 100).where(r2_total > 0, 0.0)
-        result["Zn-Staurolite"] = (zn / r2_safe * 100).where(r2_total > 0, 0.0)
-        result["Mn-Staurolite"] = (mn / r2_safe * 100).where(r2_total > 0, 0.0)
-        return result
+        return _calc.normalize_end_members(
+            {
+                "Fe-Staurolite": fe, "Mg-Staurolite": mg,
+                "Zn-Staurolite": zn, "Mn-Staurolite": mn,
+            },
+            r2_total,
+            idx,
+        )  # fmt: skip
 
 
 St = Staurolite()
@@ -895,6 +1274,10 @@ class Chlorite(Mineral):
     name = "Chlorite"
     abbreviation = "Chl"
     n_oxygens = 14
+    n_oxygens_hydrous = 18
+    #: charges are balanced on the 14-oxygen equivalent of the 28-charge basis
+    charge_basis = 14
+    charge_normalisation = 28
     ideal_cations = 10
     analytical_total_range = (85.0, 90.0)
     valence_splits: ClassVar = []
@@ -907,6 +1290,7 @@ class Chlorite(Mineral):
                 "Al{3+}",
                 "Ti{4+}",
                 "Cr{3+}",
+                "Fe{3+}",
                 "Fe{2+}",
                 "Mg{2+}",
                 "Mn{2+}",
@@ -914,13 +1298,7 @@ class Chlorite(Mineral):
         },
     ]
 
-    def _raw_apfu(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
-        """Compute raw APFU normalized to 28 positive charges."""
-        cat_moles = _calc.to_apfu_by_charge(df, target_charges=28.0, units=units)
-        rename = {c: _calc._oxide_to_ion_col(c) for c in cat_moles.columns}
-        return cat_moles.rename(columns=rename)
-
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Chlorite end-members via MinPlot algorithm (%).
 
         Trioctahedral series, split by dominant divalent cation:
@@ -928,7 +1306,7 @@ class Chlorite(Mineral):
         Dioctahedral/Tschermak (sudoite) series, Mg/Fe²⁺ only — Mn/Ni-sudoite
         are not recognized species: Mg-Sudoite, Fe-Sudoite.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         si = self._col(elem_apfu, "Si{4+}")
@@ -980,6 +1358,7 @@ class Epidote(Mineral):
     name = "Epidote"
     abbreviation = "Ep"
     n_oxygens = 12.5
+    n_oxygens_hydrous = 13
     ideal_cations = 8
     analytical_total_range = (99.0, 101.0)
     valence_splits: ClassVar = []
@@ -1014,13 +1393,13 @@ class Epidote(Mineral):
         """
         return _calc.feo_to_fe2o3(oxide_df)
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Epidote end-members via M-site allocation (%).
 
         Clinozoisite (Al-M3), Epidote (Fe³⁺-M3), Piemontite (Mn³⁺-M3),
         Mukhinite (V³⁺-M3), Tawmawite (Cr³⁺-M3).
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         al = self._col(elem_apfu, "Al{3+}")
@@ -1055,53 +1434,204 @@ class Amphibole(Mineral):
     Sites: A(0–1), B(2), C(5), T(8).
     Fe³⁺ estimated via Schumacher (1991) method.
 
-    End-members (12 most common):
-    Tremolite, Actinolite, Edenite, Ferro-Edenite, Pargasite,
-    Ferro-Pargasite, Tschermakite, Richterite, Winchite,
-    Glaucophane, Riebeckite, Magnesio-Riebeckite.
+    Sites are filled in the order T, C, B, A (A takes what is left), so
+    tetrahedral Al is assigned before the C site is filled.
+
+    End-members (22):
+    Calcic: Tremolite, Actinolite, Edenite, Ferro-Edenite, Pargasite,
+    Ferro-Pargasite, Tschermakite.
+    Sodic-calcic (IMA 2012 root names and their ferro analogues): Winchite,
+    Barroisite, Richterite, Katophorite, Taramite.
+    Sodic: Glaucophane, Ferro-Glaucophane, Riebeckite, Magnesio-Riebeckite.
+
+    The group is chosen from the Na share of the B site (Hawthorne et al.
+    2012, Am. Mineral. 97, 2031-2048: calcic Na(B)/ΣB ≤ 0.25, sodic-calcic
+    between 0.25 and 0.75, sodic ≥ 0.75). The proportions within a group are
+    a petropandas approximation, not part of the IMA scheme.
     """
 
     name = "Amphibole"
     abbreviation = "Amp"
     n_oxygens = 23
+    n_oxygens_hydrous = 24
     ideal_cations = 15
-    analytical_total_range = (96.0, 99.0)
+    analytical_total_range = (96.0, 99.5)
+    halogens = True
     valence_splits: ClassVar = [{"element": "Fe", "method": "schumacher"}]
+
+    #: Fe3+ estimate. ``"average"`` (default) is the mean of the lower and upper
+    #: bound of Fe3+/Fe(total) given by the stoichiometric constraints of Spear and
+    #: Kimball (1984) and Hawthorne et al. (2012), see `fe3_bounds`. ``"schumacher"`` (the
+    #: default of petropandas up to 0.2.4) sums *every* cation
+    #: including Na and K to 15 and does not rescale the other cations; it is
+    #: not one of the constraints of Spear and Kimball (1984) or Hawthorne et
+    #: al. (2012). The others solve one stoichiometric constraint exactly and
+    #: rescale all cations to 23 O: ``"all_fe2"``, ``"all_fe3"``, ``"si_8"``,
+    #: ``"si_al_8"``, ``"sum_fm"`` (Si..Mg = 13), ``"sum_ca"`` (Si..Ca = 15),
+    #: ``"sum_na"`` (Si..Na = 15), ``"sum_k"`` (Si..K = 16), and
+    #: ``"min"``, ``"max"`` and ``"average"`` from `fe3_bounds`. ``"holland_blundy"`` is the
+    #: bracketing scheme of Holland and Blundy (1994, Appendix B; NaN where the analysis
+    #: fails their criteria), and a number in [0, 1] fixes Fe3+/Fe(total).  Change it with
+    #: ``Amp.variant(fe3_method="si_8")``.
+    fe3_method: str = "average"
+
+    _FIELDS = Mineral._FIELDS | {"fe3_method"}
+
+    #: constraint name -> (elements in the sum, target); Spear and Kimball
+    #: (1984, p. 317), Hawthorne et al. (2012, Appendix III)
+    _FE3_SUMS: ClassVar = {
+        "si_8": (("Si",), 8.0),
+        "si_al_8": (("Si", "Al"), 8.0),
+        "sum_fm": (("Si", "Al", "Ti", "Cr", "Fe", "Mn", "Mg"), 13.0),
+        "sum_ca": (("Si", "Al", "Ti", "Cr", "Fe", "Mn", "Mg", "Ca"), 15.0),
+        "sum_na": (("Si", "Al", "Ti", "Cr", "Fe", "Mn", "Mg", "Ca", "Na"), 15.0),
+        "sum_k": (("Si", "Al", "Ti", "Cr", "Fe", "Mn", "Mg", "Ca", "Na", "K"), 16.0),
+    }
+    #: constraints that give a lower and an upper bound of Fe3+ (Hawthorne et al. 2012, p. 2044)
+    _FE3_LOWER: ClassVar = ("si_8", "sum_ca", "sum_k")
+    _FE3_UPPER: ClassVar = ("si_al_8", "sum_na", "sum_fm")
+    _FE3_METHODS: ClassVar = (
+        "schumacher",
+        "all_fe2",
+        "all_fe3",
+        "min",
+        "max",
+        "average",
+        "holland_blundy",
+        *_FE3_SUMS,
+    )
+
+    def _validate_strategies(self) -> None:
+        if self.fe3 is not None:
+            msg = "Amphibole takes its Fe3+ estimate as fe3_method, not fe3"
+            raise ValueError(msg)
+        super()._validate_strategies()
+        m = self.fe3_method
+        if isinstance(m, str):
+            if m not in self._FE3_METHODS:
+                msg = f"Unknown fe3_method {m!r} (supported: {', '.join(self._FE3_METHODS)} or a number)"
+                raise ValueError(msg)
+        elif isinstance(m, bool) or not 0.0 <= float(m) <= 1.0:
+            msg = f"fe3_method must be a method name or a Fe3+/Fe(total) in [0, 1], not {m!r}"
+            raise ValueError(msg)
+
+    def _fe3_ratios(self, apfu: pd.DataFrame) -> pd.DataFrame:
+        """Fe3+/Fe(total) for each constraint and the bounds, from APFU with all iron as Fe2+."""
+        r = pd.DataFrame(index=apfu.index)
+        for key, (elements, target) in self._FE3_SUMS.items():
+            r[key] = _calc.fe3_ratio_from_sum(apfu, elements, target)
+
+        def _applicable(keys: tuple[str, ...]) -> pd.DataFrame:
+            return r[list(keys)].where(r[list(keys)] > 0.0)
+
+        r["min"] = _applicable(self._FE3_LOWER).max(axis=1).fillna(0.0).clip(0.0, 1.0)
+        r["max"] = _applicable(self._FE3_UPPER).min(axis=1).fillna(1.0).clip(0.0, 1.0)
+        r["average"] = 0.5 * (r["min"] + r["max"])
+        return r
+
+    def _apply_valence_splits(self, apfu: pd.DataFrame) -> pd.DataFrame:
+        if self.fe3_method == "schumacher":
+            return super()._apply_valence_splits(apfu)
+        if self.fe3_method == "holland_blundy" and "Fe{2+}" in apfu.columns:
+            # the scheme takes total iron as FeO (Holland and Blundy 1994, Appendix B)
+            return self._holland_blundy(_calc.fe3_merged(apfu))
+        if "Fe{2+}" not in apfu.columns or "Fe{3+}" in apfu.columns:
+            return apfu.copy()
+        if not isinstance(self.fe3_method, str):
+            ratio = float(self.fe3_method)
+        elif self.fe3_method == "all_fe2":
+            ratio = 0.0
+        elif self.fe3_method == "all_fe3":
+            ratio = 1.0
+        else:
+            ratio = self._fe3_ratios(apfu)[self.fe3_method]
+        return _calc.split_valence_by_ratio(apfu, ratio)
+
+    @staticmethod
+    def _holland_blundy(apfu: pd.DataFrame) -> pd.DataFrame:
+        """Fe3+ by the bracketing scheme of Holland and Blundy (1994); NaN where it fails its criteria."""
+        hb = _calc.holland_blundy_fe3(apfu)
+        ratio = hb["Fe3"] / (hb["Fe3"] + hb["Fe2"])
+        out = _calc.split_valence_by_ratio(apfu, ratio.fillna(0.0))
+        out.loc[ratio.isna()] = float("nan")
+        return out
+
+    def fe3_bounds(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+        """Bounds of Fe3+ from the stoichiometric constraints (Spear and Kimball 1984; Hawthorne et al. 2012).
+
+        All iron is first taken as Fe2+ and the formula normalised to 23 O. The
+        lower bound is the largest Fe3+ fraction required by Si <= 8,
+        Si..Ca <= 15 and Si..K <= 16; the upper bound is the smallest fraction
+        allowed by Si + Al >= 8, Si..Na >= 15 and Si..Mg >= 13 (a constraint
+        only counts when the all-Fe2+ sum exceeds its target). The average is
+        the mean of the two **ratios**, as in the sample output of RECAMP.
+
+        Args:
+            df: DataFrame with oxide columns.
+            units: Current units (``"wt%"`` or ``"moles"``).
+
+        Returns:
+            DataFrame with ``ratio_min``, ``ratio_max``, ``ratio_avg``
+            (Fe3+/Fe total), ``Fe3_min``, ``Fe3_max``, ``Fe3_avg`` (APFU on 23 O
+            after rescaling), ``consistent`` (``ratio_min <= ratio_max``) and
+            one column ``ratio_<constraint>`` per constraint (unclipped; <= 0
+            means the constraint is not met even with all iron as Fe2+).
+        """
+        oxide_df = df if units == "wt%" else _calc.to_oxides(df)
+        apfu = _calc.to_apfu(
+            self._preprocess_oxides(oxide_df).drop(columns="H2O", errors="ignore"),
+            n_oxygens=self.n_oxygens,
+            units="wt%",
+        )
+        r = self._fe3_ratios(apfu)
+        out = pd.DataFrame(index=apfu.index)
+        out["ratio_min"], out["ratio_max"], out["ratio_avg"] = (
+            r["min"],
+            r["max"],
+            r["average"],
+        )
+        for tag, col in (("min", "min"), ("max", "max"), ("avg", "average")):
+            split = _calc.split_valence_by_ratio(apfu, r[col])
+            out[f"Fe3_{tag}"] = split["Fe{3+}"]
+        out["consistent"] = r["min"] <= r["max"]
+        for key in self._FE3_SUMS:
+            out[f"ratio_{key}"] = r[key]
+        return out
+
     site_definitions: ClassVar = [
-        {"name": "A", "capacity": 1.0, "priority": ["K{+}", "Na{+}"]},
-        {
-            "name": "B",
-            "capacity": 2.0,
-            "priority": ["Na{+}", "Ca{2+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
-        },
+        {"name": "T", "capacity": 8.0, "priority": ["Si{4+}", "Al{3+}"]},
         {
             "name": "C",
             "capacity": 5.0,
             "priority": [
-                "Mg{2+}",
-                "Fe{2+}",
                 "Al{3+}",
                 "Ti{4+}",
                 "Cr{3+}",
                 "Fe{3+}",
+                "Mg{2+}",
+                "Fe{2+}",
                 "Mn{2+}",
-                "Na{+}",
             ],
         },
-        {"name": "T", "capacity": 8.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {
+            "name": "B",
+            "capacity": 2.0,
+            "priority": ["Mg{2+}", "Fe{2+}", "Mn{2+}", "Ca{2+}", "Na{+}"],
+        },
+        {"name": "A", "capacity": 1.0, "priority": ["K{+}", "Na{+}"]},
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Amphibole end-members via sequential allocation (%).
 
         Groups: calcic, sodic-calcic, sodic.
         Within each group, binary mixing end-members are computed.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         # Site allocation
-        sf = self.site_allocations(df, units)
+        sf = f.sites
 
         def _site_ion(site: str, ion: str) -> pd.Series:
             key = (site, ion)
@@ -1112,7 +1642,9 @@ class Amphibole(Mineral):
 
         # B-site
         na_b = _site_ion("B", "Na{+}")
-        ca_b = _site_ion("B", "Ca{2+}")
+        b_cols = [c for c in sf.columns if c[0] == "B" and c[1] != "_unallocated"]
+        sigma_b = sf[b_cols].sum(axis=1) if b_cols else pd.Series(0.0, index=idx)
+        na_frac = (na_b / sigma_b.where(sigma_b > 0)).fillna(0.0)
 
         # C-site
         mg_c = _site_ion("C", "Mg{2+}")
@@ -1121,10 +1653,12 @@ class Amphibole(Mineral):
         # T-site
         al_t = _site_ion("T", "Al{3+}")
 
-        # Group classification
-        is_calcic = ca_b >= na_b
-        is_sodic_calcic = (na_b > ca_b) & (ca_b > 0)
-        is_sodic = (na_b > 0) & (ca_b == 0)
+        # Group classification from the Na share of the B site
+        # (Hawthorne et al. 2012, Am. Mineral. 97, p. 2035: sodium-calcium
+        # 0.25 < Na(B)/ΣB < 0.75, sodium Na(B)/ΣB >= 0.75; Li not considered)
+        is_sodic = na_frac >= 0.75
+        is_sodic_calcic = (na_frac > 0.25) & ~is_sodic
+        is_calcic = ~(is_sodic | is_sodic_calcic)
 
         # --- Calcic end-members ---
         mg_fe_c = (mg_c + fe2_c).replace(0, 1)
@@ -1143,11 +1677,23 @@ class Amphibole(Mineral):
         x_ferro_prg = is_calcic * x_fe * x_edenite * x_tschermak
         x_tsch = is_calcic * (1.0 - x_edenite) * x_tschermak
 
-        # --- Sodic-calcic end-members ---
-        # Richterite: Na_B > 0, Ca_B > 0, Mg-dominant
-        x_richt = is_sodic_calcic * x_mg * (1.0 - x_tschermak)
-        # Winchite: Na_B > 0, Ca_B > 0, Fe-dominant
-        x_winch = is_sodic_calcic * x_fe * (1.0 - x_tschermak)
+        # --- Sodic-calcic end-members (IMA 2012 Table 4 root names) ---
+        # Root compositions differ in A occupancy (winchite, barroisite: empty;
+        # richterite, katophorite, taramite: Na) and in tetrahedral Al
+        # (winchite, richterite 0; barroisite, katophorite 1; taramite 2).
+        # Proportions follow a piecewise-linear ladder in Al(T): a petropandas
+        # approximation. Mg/Fe2+ in C splits each root into the Mg and ferro form.
+        a_occ = a_total.clip(upper=1.0)
+        u = al_t.clip(lower=0.0, upper=2.0)
+        w0 = (1.0 - u).clip(lower=0.0, upper=1.0)  # Al(T) = 0 root
+        w1 = 1.0 - (u - 1.0).abs().clip(upper=1.0)  # Al(T) = 1 root (A = Na)
+        w2 = (u - 1.0).clip(lower=0.0, upper=1.0)  # Al(T) = 2 root (A = Na)
+        sc = is_sodic_calcic
+        x_winch = sc * (1.0 - a_occ) * w0
+        x_barr = sc * (1.0 - a_occ) * (1.0 - w0)
+        x_richt = sc * a_occ * w0
+        x_katoph = sc * a_occ * w1
+        x_taram = sc * a_occ * w2
 
         # --- Sodic end-members ---
         # Glaucophane: Mg-dominant, Al in T-site
@@ -1166,8 +1712,16 @@ class Amphibole(Mineral):
         result["Pargasite"] = x_prg * 100
         result["Ferro-Pargasite"] = x_ferro_prg * 100
         result["Tschermakite"] = x_tsch * 100
-        result["Richterite"] = x_richt * 100
-        result["Winchite"] = x_winch * 100
+        result["Winchite"] = x_mg * x_winch * 100
+        result["Ferro-Winchite"] = x_fe * x_winch * 100
+        result["Barroisite"] = x_mg * x_barr * 100
+        result["Ferro-Barroisite"] = x_fe * x_barr * 100
+        result["Richterite"] = x_mg * x_richt * 100
+        result["Ferro-Richterite"] = x_fe * x_richt * 100
+        result["Katophorite"] = x_mg * x_katoph * 100
+        result["Ferro-Katophorite"] = x_fe * x_katoph * 100
+        result["Taramite"] = x_mg * x_taram * 100
+        result["Ferro-Taramite"] = x_fe * x_taram * 100
         result["Glaucophane"] = x_glau * 100
         result["Ferro-Glaucophane"] = x_ferro_glau * 100
         result["Riebeckite"] = x_rieb * 100
@@ -1236,13 +1790,13 @@ class Titanite(Mineral):
         """
         return _calc.feo_to_fe2o3(oxide_df)
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Titanite end-member proportions from B-site occupancy (%).
 
         End-members: Ttn (titanite), Al-Ttn (al-titanite),
         Fe-Ttn (ferro-titanite), Mal (malayaite), Other.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         # B-site cations (octahedral site)
@@ -1273,14 +1827,14 @@ Ttn = Titanite()
 
 
 # ---------------------------------------------------------------------------
-# Chloritoid — (Fe²⁺,Mg,Mn)₂Al₄Si₂O₁₀(OH)₄  (12 oxygens, 8 cations)
+# Chloritoid — (Fe²⁺,Mg,Mn)Al₂SiO₅(OH)₂  (6 oxygens, 4 cations; 7 oxygens with H₂O)
 # ---------------------------------------------------------------------------
 
 
 class Chloritoid(Mineral):
-    """Chloritoid group — 12 oxygens, 8 cations.
+    """Chloritoid group — 6 oxygens, 4 cations (7 oxygens with analysed H2O).
 
-    Sites: T(2.0), M1(6.0).
+    Sites: T(1.0), M1(3.0).
     Fe³⁺ estimated via Droop (1987).
 
     End-members: Cld (ferrochloritoid), Mgcld (magnesiochloritoid),
@@ -1289,15 +1843,16 @@ class Chloritoid(Mineral):
 
     name = "Chloritoid"
     abbreviation = "Cld"
-    n_oxygens = 12
-    ideal_cations = 8
+    n_oxygens = 6
+    n_oxygens_hydrous = 7
+    ideal_cations = 4
     analytical_total_range = (99.0, 101.0)
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
-        {"name": "T", "capacity": 2.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Al{3+}"]},
         {
             "name": "M1",
-            "capacity": 6.0,
+            "capacity": 3.0,
             "priority": [
                 "Al{3+}",
                 "Ti{4+}",
@@ -1310,13 +1865,13 @@ class Chloritoid(Mineral):
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Chloritoid end-member proportions from M1-site R²⁺ occupancy (%).
 
         End-members: Cld (Fe²⁺-dominant), Mgcld (Mg-dominant),
         Mncld (Mn-dominant).
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         fe2 = self._col(elem_apfu, "Fe{2+}")
@@ -1352,31 +1907,24 @@ class Cordierite(Mineral):
     name = "Cordierite"
     abbreviation = "Crd"
     n_oxygens = 18
+    channel_water = True
     ideal_cations = 11
     analytical_total_range = (97.0, 99.0)
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T1", "capacity": 6.0, "priority": ["Si{4+}", "Al{3+}"]},
-        {"name": "T2", "capacity": 3.0, "priority": ["Al{3+}", "Ti{4+}"]},
-        {
-            "name": "B",
-            "capacity": 2.0,
-            "priority": ["Fe{2+}", "Mg{2+}", "Mn{2+}"],
-        },
-        {
-            "name": "A",
-            "capacity": 1.0,
-            "priority": ["Na{+}", "K{+}", "Ca{2+}"],
-        },
+        {"name": "T2", "capacity": 3.0, "priority": ["Al{3+}", "Ti{4+}", "Fe{3+}"]},
+        {"name": "B", "capacity": 2.0, "priority": ["Fe{2+}", "Mg{2+}", "Mn{2+}"]},
+        {"name": "A", "capacity": 1.0, "priority": ["Na{+}", "K{+}", "Ca{2+}"]},
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Cordierite end-member proportions (%).
 
         H₂O-Crd from A-site occupancy, Mg-Crd/Fe-Crd/Mn-Crd from B-site
         R²⁺ fractions (excluding A-site component).
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         fe = self._col(elem_apfu, "Fe{2+}")
@@ -1440,14 +1988,14 @@ class Ilmenite(Mineral):
         },
     ]
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Ilmenite end-member proportions from site-allocated APFU (%).
 
         Uses structural formula site allocations so fractions are based on
         capacity-clipped site occupancies. Product of A-site and B-site
         fractions for each end-member.
         """
-        sf = self.site_allocations(df, units)
+        sf = f.sites
         idx = sf.index
 
         def _site_ion(site: str, ion: str) -> pd.Series:
@@ -1563,13 +2111,13 @@ class Spinel(Mineral):
         """
         return _calc.fe2o3_to_feo(oxide_df)
 
-    def end_members(self, df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
+    def _end_members(self, f: Formula) -> pd.DataFrame:
         """Spinel end-member proportions via product of site fractions (%).
 
         End-members are products of T-site and M-site cation fractions,
         reflecting the inverse spinel disorder model.
         """
-        elem_apfu = self._raw_apfu(df, units)
+        elem_apfu = f.ions
         idx = elem_apfu.index
 
         mg = self._col(elem_apfu, "Mg{2+}")
@@ -1638,6 +2186,320 @@ Spl = Spinel()
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Accessory and rock-forming minerals of the thermobarometers: Zrn, Rt, Qz, Ap, Ol, Cc, Dol
+# ---------------------------------------------------------------------------
+
+
+def _site_fractions(f: Formula, site: str, ions: dict[str, str]) -> pd.DataFrame:
+    """Fractions (%) of the named ions of one site, with the rest as ``"Other"``."""
+    sf = f.sites
+    cols = [c for c in sf.columns if c[0] == site and c[1] != "_unallocated"]
+    total = sf[cols].sum(axis=1) if cols else pd.Series(0.0, index=sf.index)
+    safe = total.where(total > 0)
+    out = pd.DataFrame(index=sf.index)
+    used = pd.Series(0.0, index=sf.index)
+    for ion, label in ions.items():
+        part = sf[(site, ion)] if (site, ion) in sf.columns else 0.0
+        out[label] = (part / safe * 100).fillna(0.0)
+        used = used + out[label]
+    out["Other"] = (100.0 - used).where(total > 0, 0.0).clip(lower=0.0)
+    return out
+
+
+class Zircon(Mineral):
+    """Zircon, ZrSiO₄ — 4 oxygens, 2 cations.
+
+    Sites: A(1.0) Zr, Hf, Y, U, Th; T(1.0) Si, P.
+    End-members: Zrn (ZrSiO₄), Hfn (HfSiO₄) as shares of the A site, and the rest.
+    """
+
+    name = "Zircon"
+    abbreviation = "Zrn"
+    n_oxygens = 4
+    ideal_cations = 2
+    analytical_total_range = (97.0, 101.5)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {
+            "name": "A",
+            "capacity": 1.0,
+            "priority": [
+                "Zr{4+}",
+                "Hf{4+}",
+                "Y{3+}",
+                "U{4+}",
+                "Th{4+}",
+                "Ca{2+}",
+                "Fe{2+}",
+            ],
+        },
+        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "P{5+}", "Al{3+}"]},
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        return _site_fractions(f, "A", {"Zr{4+}": "Zrn", "Hf{4+}": "Hfn"})
+
+
+Zrn = Zircon()
+
+
+class Rutile(Mineral):
+    """Rutile, TiO₂ — 2 oxygens, 1 cation.
+
+    Site: M(1.0) Ti, Zr, Sn, Nb, Ta, Fe, Cr, V. Iron is taken as it is analysed.
+    End-members: Rt (Ti share of the M site) and the rest.
+    """
+
+    name = "Rutile"
+    abbreviation = "Rt"
+    n_oxygens = 2
+    ideal_cations = 1
+    analytical_total_range = (97.0, 101.5)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {
+            "name": "M",
+            "capacity": 1.0,
+            "priority": [
+                "Ti{4+}",
+                "Zr{4+}",
+                "Sn{4+}",
+                "Nb{5+}",
+                "Ta{5+}",
+                "Fe{3+}",
+                "Fe{2+}",
+                "Cr{3+}",
+                "V{3+}",
+                "Al{3+}",
+            ],
+        },
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        return _site_fractions(f, "M", {"Ti{4+}": "Rt"})
+
+
+Rt = Rutile()
+
+
+class Quartz(Mineral):
+    """Quartz, SiO₂ — 2 oxygens, 1 cation.
+
+    Site: T(1.0) Si, Ti, Al. End-members: Qz (Si share of the site) and the rest.
+    """
+
+    name = "Quartz"
+    abbreviation = "Qz"
+    n_oxygens = 2
+    ideal_cations = 1
+    analytical_total_range = (98.5, 101.5)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Ti{4+}", "Al{3+}"]},
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        return _site_fractions(f, "T", {"Si{4+}": "Qz"})
+
+
+Qz = Quartz()
+
+
+class Apatite(Mineral):
+    """Apatite, Ca₅(PO₄)₃(F,Cl,OH) — normalised to 8 cations (Ca and P sites).
+
+    The anion site is not measured by oxygen, so F and Cl are taken as molar
+    proportions on the same basis. Sites: Ca(5.0), P(3.0).
+    End-members: Fap, Clap (F and Cl on the anion site) and OHap as the rest.
+    """
+
+    name = "Apatite"
+    abbreviation = "Ap"
+    n_oxygens = 12.5
+    n_cations = 8
+    ideal_cations = 8
+    #: oxides plus F and Cl less O ≡ F,Cl: Fap and Clap total 100, OHap 98.2 (H₂O not measured)
+    analytical_total_range = (97.0, 101.0)
+    halogens = True
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {
+            "name": "Ca",
+            "capacity": 5.0,
+            "priority": [
+                "Ca{2+}",
+                "Sr{2+}",
+                "Na{+}",
+                "Mn{2+}",
+                "Fe{2+}",
+                "Mg{2+}",
+                "Y{3+}",
+                "Ce{3+}",
+            ],
+        },
+        {
+            "name": "P",
+            "capacity": 3.0,
+            "priority": ["P{5+}", "Si{4+}", "S{6+}", "As{5+}"],
+        },
+    ]
+
+    def _normalise(self, oxides: pd.DataFrame) -> pd.DataFrame:
+        """8 cations; F and Cl are scaled by the same factor as the cations."""
+        raw = super()._normalise(oxides)
+        halogens = [c for c in ("F", "Cl") if c in raw.columns]
+        if halogens:
+            moles = _calc._get_moles(oxides, "wt%")
+            ox = _calc._oxide_cols(oxides)
+            per = pd.Series({c: _calc._cations_per(c) for c in ox}, dtype=float)
+            factor = float(self.n_cations) / moles[ox].mul(per).sum(axis=1)
+            raw[halogens] = moles[halogens].mul(factor, axis=0)
+        return raw
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        ions = f.ions
+        idx = ions.index
+        fl = self._col(ions, "F").clip(lower=0.0, upper=1.0)
+        cl = self._col(ions, "Cl").clip(lower=0.0, upper=1.0)
+        # F and Cl are per 8 cations, one anion site per Ca5(PO4)3
+        fap = fl.clip(upper=1.0)
+        clap = cl.clip(upper=(1.0 - fap))
+        oh = (1.0 - fap - clap).clip(lower=0.0)
+        out = pd.DataFrame({"Fap": fap, "Clap": clap, "OHap": oh}, index=idx) * 100.0
+        return out
+
+
+Ap = Apatite()
+
+
+class Olivine(Mineral):
+    """Olivine, (Mg,Fe)₂SiO₄ — 4 oxygens, 3 cations.
+
+    Sites: M(2.0) Mg, Fe²⁺, Mn, Ni, Ca; T(1.0) Si. Iron is Fe²⁺ unless Fe₂O₃ is analysed.
+    End-members (shares of the M site): Fo, Fa, Tep (Mn), Ca-Ol, Ni-Ol.
+    """
+
+    name = "Olivine"
+    abbreviation = "Ol"
+    n_oxygens = 4
+    ideal_cations = 3
+    analytical_total_range = (98.5, 101.5)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {
+            "name": "M",
+            "capacity": 2.0,
+            "priority": [
+                "Mg{2+}",
+                "Fe{2+}",
+                "Mn{2+}",
+                "Ni{2+}",
+                "Ca{2+}",
+                "Co{2+}",
+                "Fe{3+}",
+            ],
+        },
+        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Al{3+}"]},
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        out = _site_fractions(
+            f,
+            "M",
+            {
+                "Mg{2+}": "Fo",
+                "Fe{2+}": "Fa",
+                "Mn{2+}": "Tep",
+                "Ca{2+}": "Ca-Ol",
+                "Ni{2+}": "Ni-Ol",
+            },
+        )
+        return out.drop(columns="Other").pipe(
+            lambda d: (
+                d.div(d.sum(axis=1).where(d.sum(axis=1) > 0), axis=0).fillna(0.0)
+                * 100.0
+            )
+        )
+
+
+Ol = Olivine()
+
+
+class Calcite(Mineral):
+    """Calcite group carbonate, (Ca,Mg,Fe,Mn)CO₃ — normalised to 1 cation.
+
+    CO₂ is not measured by the microprobe, so the analytical total is of the oxides only
+    (about 56 wt% for calcite). Site: A(1.0).
+    End-members (shares of the cations): Cc, Mgs, Sd, Rds.
+    """
+
+    name = "Calcite"
+    abbreviation = "Cc"
+    n_oxygens = 3
+    charge_basis = 1
+    n_cations = 1
+    ideal_cations = 1
+    analytical_total_range = (45.0, 65.0)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {
+            "name": "A",
+            "capacity": 1.0,
+            "priority": ["Ca{2+}", "Mg{2+}", "Fe{2+}", "Mn{2+}", "Sr{2+}"],
+        },
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        out = _site_fractions(
+            f, "A", {"Ca{2+}": "Cc", "Mg{2+}": "Mgs", "Fe{2+}": "Sd", "Mn{2+}": "Rds"}
+        )
+        return out.drop(columns="Other")
+
+
+Cc = Calcite()
+
+
+class Dolomite(Mineral):
+    """Dolomite group carbonate, Ca(Mg,Fe,Mn)(CO₃)₂ — normalised to 2 cations.
+
+    CO₂ is not measured (analytical total of the oxides about 52 wt% for dolomite).
+    Sites: A(1.0) Ca; B(1.0) Mg, Fe²⁺, Mn.
+    End-members (shares of the B site): Dol, Ank, Kut.
+    """
+
+    name = "Dolomite"
+    abbreviation = "Dol"
+    n_oxygens = 6
+    charge_basis = 2
+    n_cations = 2
+    ideal_cations = 2
+    analytical_total_range = (45.0, 65.0)
+    valence_splits: ClassVar = []
+    site_definitions: ClassVar = [
+        {"name": "A", "capacity": 1.0, "priority": ["Ca{2+}", "Sr{2+}"]},
+        {
+            "name": "B",
+            "capacity": 1.0,
+            "priority": ["Mg{2+}", "Fe{2+}", "Mn{2+}", "Ca{2+}"],
+        },
+    ]
+
+    def _end_members(self, f: Formula) -> pd.DataFrame:
+        out = _site_fractions(
+            f, "B", {"Mg{2+}": "Dol", "Fe{2+}": "Ank", "Mn{2+}": "Kut"}
+        )
+        return out.drop(columns="Other")
+
+
+Dol = Dolomite()
+
+# magnetite is a spinel, plagioclase and K-feldspar are feldspars: instances of the general classes
+Mag = Spinel(name="Magnetite", abbreviation="Mag")
+Pl = Feldspar(name="Plagioclase", abbreviation="Pl")
+Kfs = Feldspar(name="K-feldspar", abbreviation="Kfs")
+
+
 class MineralDatabase:
     """Registry of the built-in ``Mineral`` instances, exposed as ``petropandas.mdb``.
 
@@ -1652,11 +2514,25 @@ class MineralDatabase:
         self._by_abbreviation = {m.abbreviation.casefold(): m for m in self._minerals}
 
     def all(self):
-        """Yield every registered ``Mineral`` instance."""
+        """Yield every registered ``Mineral`` instance, in registration order.
+
+        Examples:
+            >>> [m.abbreviation for m in mdb.all()][:3]
+        """
         yield from self._minerals
 
     def by_name(self, name: str) -> Mineral:
-        """Look up a mineral by its ``.name``, case-insensitively."""
+        """Look up a mineral by its ``.name``, case-insensitively.
+
+        Args:
+            name: Mineral name, e.g. ``"garnet"``.
+
+        Returns:
+            The registered ``Mineral`` instance.
+
+        Raises:
+            ValueError: If no mineral has that name.
+        """
         try:
             return self._by_name[name.casefold()]
         except KeyError:
@@ -1664,19 +2540,63 @@ class MineralDatabase:
             raise ValueError(msg) from None
 
     def by_abbreviation(self, abbreviation: str) -> Mineral:
-        """Look up a mineral by its ``.abbreviation``, case-insensitively."""
+        """Look up a mineral by its ``.abbreviation``, case-insensitively.
+
+        Args:
+            abbreviation: IMA symbol or package abbreviation, e.g. ``"Grt"``.
+
+        Returns:
+            The registered ``Mineral`` instance.
+
+        Raises:
+            ValueError: If no mineral has that abbreviation.
+        """
         try:
             return self._by_abbreviation[abbreviation.casefold()]
         except KeyError:
             msg = f"Mineral with abbreviation {abbreviation!r} not found"
             raise ValueError(msg) from None
 
+    def find(self, text: str) -> Mineral:
+        """Look up a mineral by any name or abbreviation.
+
+        Takes what [`ima.resolve()`][petropandas.ima.resolve] reads, such as
+        ``"garnet"``, ``"g"`` or a misspelled ``"granet"`` (with a warning).
+
+        Args:
+            text: A mineral name, abbreviation or close misspelling.
+
+        Returns:
+            The registered ``Mineral`` instance.
+
+        Raises:
+            ValueError: If the mineral is not known, or has no recalculation.
+        """
+        folded = text.casefold()
+        for registry in (self._by_abbreviation, self._by_name):
+            if folded in registry:
+                return registry[folded]
+        match = ima.resolve(text, fuzzy=True)
+        if match.how == "typo":
+            warnings.warn(
+                f"Mineral {text!r} read as {match.name} ({match.symbol})",
+                UserWarning,
+                stacklevel=2,
+            )
+        try:
+            return self._by_abbreviation[match.symbol.casefold()]
+        except KeyError:
+            msg = f"No recalculation for {match.name} ({match.symbol})"
+            raise ValueError(msg) from None
+
     @property
     def names(self) -> list[str]:
+        """Names of the registered minerals, in registration order."""
         return [m.name for m in self._minerals]
 
     @property
     def abbreviations(self) -> list[str]:
+        """Abbreviations of the registered minerals, in registration order."""
         return [m.abbreviation for m in self._minerals]
 
     def __repr__(self) -> str:
@@ -1684,5 +2604,31 @@ class MineralDatabase:
 
 
 mdb = MineralDatabase(
-    [Grt, GrtFe3, Fsp, Cpx, Opx, Ms, Bt, St, Chl, Ep, Amp, Ttn, Cld, Crd, Ilm, Spl]
+    [
+        Grt,
+        Fsp,
+        Cpx,
+        Opx,
+        Ms,
+        Bt,
+        St,
+        Chl,
+        Ep,
+        Amp,
+        Ttn,
+        Cld,
+        Crd,
+        Ilm,
+        Spl,
+        Zrn,
+        Rt,
+        Qz,
+        Ap,
+        Ol,
+        Mag,
+        Pl,
+        Kfs,
+        Cc,
+        Dol,
+    ]
 )

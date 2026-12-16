@@ -9,7 +9,16 @@ from petropandas._core import MW, _element_of, _is_oxide
 
 @pd.api.extensions.register_series_accessor("mineral")
 class MineralSeriesAccessor:
-    """Per-column accessor for oxide Series (``series.mineral``)."""
+    """Per-column accessor for oxide Series (``series.oxide``, also ``series.mineral``).
+
+    Works on one column whose *name* is an oxide formula (``"FeO"``, ``"Al2O3"``). Use it
+    when you have a Series instead of a table; for tables use ``df.oxides`` and friends.
+
+    Examples:
+        >>> df["FeO"].oxide.molecular_weight
+        71.844
+        >>> df["FeO"].oxide.to_mole().head()
+    """
 
     def __init__(self, obj: pd.Series) -> None:
         self._obj = obj
@@ -36,7 +45,11 @@ class MineralSeriesAccessor:
             return None
 
     def to_mole(self) -> pd.Series:
-        """Convert oxide wt% to moles."""
+        """Convert oxide wt% to moles (divide by the molecular weight).
+
+        Returns:
+            Series of moles of the oxide per 100 g, same index.
+        """
         return self._obj / MW(str(self._obj.name))
 
     def to_cation(self, n_oxygens: float, total_oxygens: float) -> pd.Series:
@@ -53,3 +66,7 @@ class MineralSeriesAccessor:
 
         name = str(self._obj.name)
         return (self._obj / MW(name)) * _cations_per(name) * (n_oxygens / total_oxygens)
+
+
+# ``series.oxide`` names what the accessor describes; ``series.mineral`` stays as the old alias.
+pd.api.extensions.register_series_accessor("oxide")(MineralSeriesAccessor)

@@ -64,11 +64,14 @@ class Chloritoid(Phase):
     end_member_names: ClassVar = ["mctd", "fctd", "mnct", "ctdo"]
 
     # -- petropandas Mineral metadata (from old TC_ctd) --
-    n_oxygens = 8
-    ideal_cations = 2
+    n_oxygens = 6
+    n_oxygens_hydrous = 7
+    ideal_cations = 4
     analytical_total_range = (97.0, 101.0)
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
+        {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "M2", "capacity": 1.0, "priority": ["Al{3+}"]},
         {"name": "M1A", "capacity": 1.0, "priority": ["Al{3+}", "Fe{3+}"]},
         {"name": "M1B", "capacity": 1.0, "priority": ["Fe{2+}", "Mg{2+}", "Mn{2+}"]},
     ]

@@ -1,18 +1,22 @@
 # Mass balance
 
-Gains and losses during metasomatic alteration are computed with
-`df.bulk.isocon()` (Grant 1986) and `df.bulk.gresens()` (Gresens 1967). Every row
-of the DataFrame is an altered sample; the original rock (protolith) is given as
-`ref` — a row label, a Series, or a DataFrame of several protolith analyses.
+**You will learn** to compute gains and losses of metasomatic alteration with `df.bulk.isocon()` and
+`df.bulk.gresens()`, choose a reference frame, and draw isocon and composition-volume diagrams.
+
+!!! info "Background"
+    Equations and assumptions: [Theory → Mass balance](../theory/mass-balance.md); reference suites use the
+    [compositional centre](../theory/compositional-data.md#centre-variability-distance).
+
+Every row of the DataFrame is an altered sample; the original rock (protolith) is given as
+`ref`: a row label, a Series, or a DataFrame of several protolith analyses.
 
 The bundled datasets reproduce published examples, so every number below can be
 checked against its source.
 
 ## Reference frame first
 
-A gain or loss only means something in a stated **reference frame**: constant
-mass, constant volume, or one or more immobile components. `isocon()` therefore
-has no default `frame`, and the frame and immobile set are stored on every result.
+A gain or loss only means something in a stated **reference frame** (constant mass, constant volume or immobile
+components). `isocon()` therefore has no default `frame`, and the frame and immobile set are stored on every result.
 
 Grant's (1986) migmatite: a paleosome (the protolith) and its melanosome and
 leucosome, with total iron as `Fe2O3t` (recognised as Fe₂O₃):
@@ -295,11 +299,6 @@ g.plot(immobile=["Al2O3", "TiO2", "Zr"], relative=True).show()
 ![GresensPlot](../images/tutorials/mass-balance-4.png)
 <!-- /output -->
 
-## References
+## Next
 
-- Grant, J. A. (1986) Economic Geology 81, 1976–1982.
-- Gresens, R. L. (1967) Chemical Geology 2, 47–65.
-- Leitch, C. H. B. & Day, S. J. (1990) Computers & Geosciences 16, 925–932.
-- Potdevin, J.-L. (1993) Computers & Geosciences 19, 1229–1238.
-- Riverin, G. & Hodgson, C. J. (1980) Economic Geology 75, 424–444.
-- Ague, J. J. & van Haren, J. L. M. (1996) Economic Geology 91, 1169–1182.
+References for the method and the bundled published examples are in [Theory → Mass balance](../theory/mass-balance.md#references).

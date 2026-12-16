@@ -178,6 +178,12 @@ class Chlorite(Phase):
 
     # -- petropandas Mineral metadata (from old TC_chl / TC_Chlorite) --
     n_oxygens = 14
+    n_oxygens_hydrous = 18
+    #: charges are balanced on the 14-oxygen equivalent of the 28-charge basis
+    charge_basis = 14
+    charge_normalisation = 28
+    #: at default order parameters the proportions can be negative (see `Phase.end_members`)
+    warn_negative_default_order = True
     ideal_cations = None
     analytical_total_range = (85.0, 90.0)
     valence_splits: ClassVar = []
@@ -186,22 +192,9 @@ class Chlorite(Phase):
         {
             "name": "M",
             "capacity": 6.0,
-            "priority": ["Mg{2+}", "Fe{2+}", "Al{3+}", "Mn{2+}"],
+            "priority": ["Mg{2+}", "Fe{2+}", "Fe{3+}", "Al{3+}", "Mn{2+}"],
         },
     ]
-
-    def _raw_apfu(self, df, units="wt%"):
-        """Charge-based APFU normalisation (28 positive charges)."""
-        from petropandas import _calc
-        from petropandas._core import _element_charge, _element_of
-
-        cat_moles = _calc.to_apfu_by_charge(df, target_charges=28.0, units=units)
-        rename = {}
-        for col in cat_moles.columns:
-            el = _element_of(col)
-            ch = _element_charge(el)
-            rename[col] = f"{el}{{{ch}+}}".replace("{1+}", "{+}")
-        return cat_moles.rename(columns=rename)
 
     def site_fractions(self, composition: pd.DataFrame) -> pd.DataFrame:
         # Not true per-site occupancies (those depend on QAl/Q1/Q4) - these are the

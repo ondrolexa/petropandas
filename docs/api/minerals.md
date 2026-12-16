@@ -6,35 +6,27 @@ All mineral classes and instances are importable from the top-level package.
 
 ::: petropandas._minerals.Mineral
 
+## Formula
+
+`Mineral.formula(df)` (or `df.mineral.formula(mineral)`) computes the structural
+formula once; `apfu`, `site_allocations`, `end_members`, the stoichiometry checks,
+hpxeos phases and the thermobarometer inputs all read it. Strategies such as the
+Fe³⁺ estimate (`fe3`) and the Mg-Fe distribution (`occupancy`) are fields of the
+immutable mineral: `Grt.variant(fe3="none")` returns a changed copy. See
+[Design → Minerals and formulas](../design/minerals.md).
+
+::: petropandas._formula.Formula
+
 ## IMA Mineral Instances
 
-These are pre-configured [`Mineral`][petropandas._minerals.Mineral] instances
-using IMA-standard abbreviations.
-
-| Instance | O<sub>2</sub> | Cations | Fe method                       |
-|----------|---------------|---------|---------------------------------|
-| `Grt`    | 12            | 8       | Droop                           |
-| `GrtFe3` | 12            | 8       | Matrix inversion                |
-| `Fsp`    | 8             | 5       | —                               |
-| `Cpx`    | 6             | 4       | Droop                           |
-| `Opx`    | 6             | 4       | Droop                           |
-| `Ms`     | 11            | 7       | —                               |
-| `Bt`     | 11            | 7       | —                               |
-| `St`     | 48            | —       | —                               |
-| `Chl`    | 14\*          | —       | —                               |
-| `Ep`     | 12.5          | 8       | FeO→Fe<sub>2</sub>O<sub>3</sub> |
-| `Amp`    | 23            | 15      | Schumacher                      |
-| `Ttn`    | 5             | 3       | FeO→Fe<sub>2</sub>O<sub>3</sub> |
-| `Cld`    | 12            | 8       | Droop                           |
-| `Crd`    | 18            | 11      | —                               |
-| `Ilm`    | 3             | 2       | Droop                           |
-| `Spl`    | 4             | 3       | Droop                           |
-
-\* Chlorite uses 28-charge normalization (`n_oxygens=14` effective).
+The pre-configured [`Mineral`][petropandas._minerals.Mineral] instances (`Grt`, `Fsp`, `Cpx`, `Opx`, `Ms`, `Bt`,
+`St`, `Chl`, `Ep`, `Amp`, `Ttn`, `Cld`, `Crd`, `Ilm`, `Spl`, `Mag`, `Zrn`, `Rt`, `Qz`, `Ap`, `Ol`, `Pl`, `Kfs`, `Cc`, `Dol`)
+use IMA-standard abbreviations. Their oxygen basis, cations and Fe³⁺ method are tabulated in
+[Theory → Minerals](../theory/minerals.md#instances).
 
 ## Mineral Registry
 
-`mdb` is a ready-made registry over the 16 built-in instances above (not the
+`mdb` is a ready-made registry over the built-in instances (not the
 `hpxeos` phases below):
 
 ```python
@@ -75,73 +67,5 @@ Phases with order-disorder variables not recoverable from bulk composition
 
 ### Phase Sets
 
-| Subpackage          | Axfile                    | System       | Phases |
-|---------------------|---------------------------|--------------|--------|
-| `hpxeos.metapelite` | `tc-mp51MnNCKFMASHTO.txt` | MnNCKFMASHTO | 19     |
-| `hpxeos.metabasite` | `tc-mb51NCKFMASHTO.txt`   | NCKFMASHTO   | 19     |
-| `hpxeos.igneous`    | `tc-ig51NCKFMASHTOCr.txt` | NCKFMASHTOCr | 12     |
-
-#### hpxeos.metapelite (MnNCKFMASHTO)
-
-| Class              | Singleton  | Mineral                 | End-members |
-|--------------------|------------|-------------------------|-------------|
-| `Biotite`          | `TC_bi`    | Biotite                 | 7           |
-| `Chlorite`         | `TC_chl`   | Chlorite                | 8           |
-| `Chloritoid`       | `TC_ctd`   | Chloritoid              | 4           |
-| `Cordierite`       | `TC_cd`    | Cordierite              | 4           |
-| `Epidote`          | `TC_ep`    | Epidote                 | 3           |
-| `Garnet`           | `TC_g`     | Garnet                  | 5           |
-| `Ilmenite`         | `TC_ilm`   | Ilmenite                | 3           |
-| `IlmeniteMixed`    | `TC_ilmm`  | Ilmenite-hematite       | 5           |
-| `KFeldspar`        | `TC_k4tr`  | K-feldspar (4TR)        | 3           |
-| `KFeldsparCbar1`   | `TC_ksp`   | K-feldspar (Cbar1 ASF)  | 3           |
-| `Magnetite`        | `TC_mt1`   | Magnetite               | 3           |
-| `Margarite`        | `TC_ma`    | Margarite               | 6           |
-| `Muscovite`        | `TC_mu`    | Muscovite               | 6           |
-| `Orthopyroxene`    | `TC_opx`   | Orthopyroxene           | 7           |
-| `Plagioclase`      | `TC_pl4tr` | Plagioclase (4TR)       | 3           |
-| `PlagioclaseCbar1` | `TC_plc`   | Plagioclase (Cbar1 ASF) | 3           |
-| `Sapphirine`       | `TC_sa`    | Sapphirine              | 5           |
-| `Spinel`           | `TC_sp`    | Spinel                  | 4           |
-| `Staurolite`       | `TC_st`    | Staurolite              | 5           |
-
-#### hpxeos.metabasite (NCKFMASHTO)
-
-| Class | Singleton | Mineral | End-members | Note |
-|----|----|----|----|----|
-| `Amphibole` | `TC_hb` | Clinoamphibole | 11 | new |
-| `Augite` | `TC_aug` | Augite (Ca-Mg-Fe cpx) | 8 | new |
-| `Biotite` | `TC_bi` | Biotite | 6 | Mn-free subset |
-| `Chlorite` | `TC_chl` | Chlorite | 7 | Mn-free subset |
-| `Garnet` | `TC_g` | Garnet | 4 | Mn-free subset |
-| `IlmeniteMixed` | `TC_ilmm` | Ilmenite-hematite | 4 | Mn-free subset |
-| `Muscovite` | `TC_mu` | Muscovite | 6 | new (Ca: `mam`) |
-| `Olivine` | `TC_ol` | Olivine | 2 | new |
-| `Omphacite` | `TC_dio` | Omphacite (Na-Ca cpx) | 7 | new |
-| `Orthopyroxene` | `TC_opx` | Orthopyroxene | 6 | Mn-free subset |
-| `Peristerite` | `TC_abc` | Low-albite peristerite | 2 | new |
-| `PlagioclaseIbar1` | `TC_pli` | Plagioclase (Ibar1 ASF) | 3 | new |
-| `Plagioclase` | `TC_pl4tr` | Plagioclase (4TR) | 3 | re-exported |
-| `KFeldspar` | `TC_k4tr` | K-feldspar (4TR) | 3 | re-exported |
-| `KFeldsparCbar1` | `TC_ksp` | K-feldspar (Cbar1 ASF) | 3 | re-exported |
-| `PlagioclaseCbar1` | `TC_plc` | Plagioclase (Cbar1 ASF) | 3 | re-exported |
-| `Epidote` | `TC_ep` | Epidote | 3 | re-exported |
-| `Spinel` | `TC_sp` | Spinel | 4 | re-exported |
-| `Ilmenite` | `TC_ilm` | Ilmenite | 3 | re-exported |
-
-#### hpxeos.igneous (NCKFMASHTOCr)
-
-| Class | Singleton | Mineral | End-members | Note |
-|----|----|----|----|----|
-| `Biotite` | `TC_bi_G25` | Biotite | 6 | Mn-free subset |
-| `Clinopyroxene` | `TC_cpx_W24` | Clinopyroxene (Cr/Ti/K) | 10 | new |
-| `Cordierite` | `TC_cd_G25` | Cordierite | 3 | Mn-free subset |
-| `Garnet` | `TC_g_W24` | Garnet (Cr/Ti-bearing) | 6 | new |
-| `Ilmenite` | `TC_ilm_W24` | Ilmenite | 5 | new |
-| `Olivine` | `TC_ol_H18` | Olivine (incl. monticellite) | 4 | new |
-| `Orthopyroxene` | `TC_opx_W24` | Orthopyroxene (Cr/Ti/Na) | 9 | new |
-| `Spinel` | `TC_spl_T21` | Spinel | 8 | new |
-| `Epidote` | `TC_ep` | Epidote | 3 | re-exported |
-| `Muscovite` | `TC_mu` | Muscovite | 6 | re-exported |
-| `Plagioclase` | `TC_pl4tr` | Plagioclase (4TR) | 3 | re-exported |
-| `Amphibole` | `TC_hb` | Clinoamphibole | 11 | re-exported |
+The phases of the three datasets (`hpxeos.metapelite`, `hpxeos.metabasite`, `hpxeos.igneous`), with their `TC_<abbrev>`
+instances and end-members, are tabulated in [Theory → THERMOCALC a-x models](../theory/thermocalc-ax.md#phase-sets).

@@ -1,7 +1,8 @@
 # Database
 
 PetroDB is a REST client for the petrodb database, providing access to
-projects, samples, spot analyses, and profiles.
+projects, samples, grains, profiles and analyses. It needs a petrodb server with the
+`/api/v2` routes.
 
 ## PetroDB Client
 
@@ -15,6 +16,8 @@ projects, samples, spot analyses, and profiles.
 
 ::: petropandas._database.NotFoundError
 
+::: petropandas._database.PermissionDeniedError
+
 ::: petropandas._database.APIError
 
 ::: petropandas._database.ReadOnlyError
@@ -25,22 +28,30 @@ projects, samples, spot analyses, and profiles.
 
 ::: petropandas._database.Project
 
+### AnalyticalSession
+
+::: petropandas._database.AnalyticalSession
+
 ### Sample
 
 ::: petropandas._database.Sample
 
-### Spot
+### Grain
 
-::: petropandas._database.Spot
+::: petropandas._database.Grain
 
 ### Profile
 
 ::: petropandas._database.Profile
 
-### Area
+### Analysis
 
-::: petropandas._database.Area
+::: petropandas._database.Analysis
 
-### ProfileSpot
+### AnalysisRecords
 
-::: petropandas._database.ProfileSpot
+::: petropandas._database.AnalysisRecords
+
+### File
+
+::: petropandas._database.File

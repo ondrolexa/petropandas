@@ -48,15 +48,24 @@ class Margarite(DioctahedralMica):
     end_member_names: ClassVar = ["mut", "celt", "fcelt", "pat", "ma", "fmu"]
 
     # -- petropandas Mineral metadata (from old TC_ma) --
-    n_oxygens = 13
-    ideal_cations = 5
+    n_oxygens = 11
+    n_oxygens_hydrous = 12
+    ideal_cations = 7
     analytical_total_range = (96.0, 101.0)
-    valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
+    valence_splits: ClassVar = []
     site_definitions: ClassVar = [
+        {"name": "T", "capacity": 4.0, "priority": ["Si{4+}", "Al{3+}"]},
         {"name": "A", "capacity": 1.0, "priority": ["K{+}", "Na{+}", "Ca{2+}"]},
-        {"name": "M2A", "capacity": 1.0, "priority": ["Mg{2+}", "Fe{2+}", "Al{3+}"]},
-        {"name": "M2B", "capacity": 1.0, "priority": ["Al{3+}", "Fe{3+}"]},
-        {"name": "T1", "capacity": 2.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {
+            "name": "M2A",
+            "capacity": 1.0,
+            "priority": ["Mg{2+}", "Fe{2+}", "Mn{2+}", "Al{3+}"],
+        },
+        {
+            "name": "M2B",
+            "capacity": 1.0,
+            "priority": ["Al{3+}", "Fe{3+}", "Ti{4+}", "Cr{3+}"],
+        },
     ]
 
     def end_member_proportions(self, variables: pd.DataFrame) -> pd.DataFrame:

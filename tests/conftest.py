@@ -901,3 +901,86 @@ def mhgi() -> pd.DataFrame:
     return pd.read_csv(
         Path(__file__).parent / "data" / "egozcue2019_mhgi.csv"
     ).set_index("year")
+
+
+@pytest.fixture()
+def zircon() -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {"SiO2": 32.5, "ZrO2": 65.5, "HfO2": 1.2, "P2O5": 0.1},
+            {"SiO2": 32.2, "ZrO2": 64.0, "HfO2": 1.6, "P2O5": 0.3, "Y2O3": 0.4},
+        ]
+    )
+
+
+@pytest.fixture()
+def apatite() -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {"CaO": 54.0, "P2O5": 41.0, "F": 3.0, "Cl": 0.3, "SiO2": 0.2, "SrO": 0.1},
+            {"CaO": 53.5, "P2O5": 40.5, "F": 0.2, "Cl": 5.0, "SiO2": 0.1},
+        ]
+    )
+
+
+@pytest.fixture()
+def olivine() -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "SiO2": 40.5,
+                "MgO": 48.5,
+                "FeO": 9.8,
+                "MnO": 0.15,
+                "NiO": 0.35,
+                "CaO": 0.1,
+            },
+            {
+                "SiO2": 38.0,
+                "MgO": 36.0,
+                "FeO": 25.0,
+                "MnO": 0.4,
+                "NiO": 0.1,
+                "CaO": 0.2,
+            },
+        ]
+    )
+
+
+@pytest.fixture()
+def calcite() -> pd.DataFrame:
+    return pd.DataFrame(
+        [{"CaO": 54.5, "MgO": 1.0, "FeO": 0.3, "MnO": 0.2}, {"CaO": 55.5, "MgO": 0.2}]
+    )
+
+
+@pytest.fixture()
+def dolomite() -> pd.DataFrame:
+    return pd.DataFrame(
+        [{"CaO": 30.0, "MgO": 19.5, "FeO": 2.5, "MnO": 0.2}, {"CaO": 30.5, "MgO": 21.0}]
+    )
+
+
+@pytest.fixture()
+def melt() -> pd.DataFrame:
+    """A rhyolite and a basalt, major oxides in wt% (Zr in ppm)."""
+    return pd.DataFrame(
+        {
+            "SiO2": [72.0, 50.0], "TiO2": [0.3, 2.0], "Al2O3": [13.0, 14.0],
+            "FeO": [2.0, 10.0], "MgO": [0.4, 6.0], "CaO": [1.2, 10.0],
+            "Na2O": [3.5, 2.5], "K2O": [4.5, 0.6], "P2O5": [0.05, 0.4],
+            "Zr_ppm": [150.0, 180.0],
+        }
+    )  # fmt: skip
+
+
+@pytest.fixture(scope="session")
+def require_magemin():
+    """The magemin module; skips without it or its library (as on CI)."""
+    magemin = pytest.importorskip("magemin")
+    try:
+        with magemin.MAGEMin("mp"):
+            pass
+    except magemin.MAGEMinLibraryNotFoundError as err:
+        pytest.skip(str(err))
+    return magemin

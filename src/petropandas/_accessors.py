@@ -8,7 +8,7 @@ from typing import Literal
 
 import pandas as pd
 
-from petropandas import _calc, _censored, _units
+from petropandas import _attrs, _calc, _censored, _cipw, _units
 from petropandas import _masstransfer as _mt
 from petropandas._coda import _CodaMixin, _numeric, _Parts
 from petropandas._config import ppconfig
@@ -16,6 +16,7 @@ from petropandas._core import ALIASES, MW
 from petropandas._core import _formula_cols as _core_formula_cols
 from petropandas._core import _is_oxide as _core_is_oxide
 from petropandas._core import _oxide_cols as _core_oxide_cols
+from petropandas._formula import Formula
 from petropandas._minerals import Mineral
 from petropandas.hpxeos.base import Phase
 
@@ -168,7 +169,7 @@ class _CleaningAccessor:
     and negative codes apart after cleaning has turned them into zeros.
     """
 
-    _parse_unit_headers = False
+    _parse_unit_headers = True
 
     def __init__(self, obj: pd.DataFrame) -> None:
         if _needs_cleanup(obj):
@@ -181,6 +182,16 @@ class _CleaningAccessor:
     def _units(self) -> str:
         return self._obj.attrs.get("petro_units", "wt%")
 
+    def _wt_obj(self, *, infer: bool = False) -> pd.DataFrame:
+        """The data with ppm/ppb columns scaled to wt% (see `_units.to_wt`).
+
+        Data in moles or APFU are returned as they are: their conversions
+        already produce wt% oxides.
+        """
+        if self._units() != "wt%":
+            return self._obj
+        return _units.to_wt(self._obj, infer=infer)
+
 
 class _BaseAccessor(_CleaningAccessor):
     """Shared row-wise helpers for the DataFrame-shape accessors.
@@ -191,6 +202,34 @@ class _BaseAccessor(_CleaningAccessor):
     and ``BulkAccessor`` — not ``MineralAccessor``, which stays on the
     plain ``_CleaningAccessor`` base.
     """
+
+    def _refuse_elements(self, name: str) -> None:
+        """``df.elements()`` results carry no oxygen: oxides and cations are undefined."""
+        if self._obj.attrs.get("petro_basis") == "elements":
+            msg = (
+                f"df.{name}() is not defined for element data (the oxygen of the "
+                "oxides is unknown); use df.elements().moles() for moles of elements"
+            )
+            raise ValueError(msg)
+
+    def _drop_trace_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Drop element columns recorded in a unit other than wt% (traces) with a warning."""
+        stored = _units.stored_units(self._obj)
+        trace = [
+            c
+            for c in _core_formula_cols(df)
+            if not _core_is_oxide(c)
+            and _units.canonical_unit(stored.get(c, "wt%")) != "wt%"
+        ]
+        if not trace:
+            return df
+        warnings.warn(
+            f"Element columns {trace} are not oxides and have no oxygen to normalise "
+            "against; they are left out of the cation calculation",
+            UserWarning,
+            stacklevel=3,
+        )
+        return df.drop(columns=trace)
 
     def normalize(self, to: float = 100.0) -> pd.DataFrame:
         """Normalise formula columns so each row sums to *to*.
@@ -231,6 +270,27 @@ class _BaseAccessor(_CleaningAccessor):
         result.attrs["petro_units"] = self._units()
         return result
 
+    def _check_groupby(self, groupby: str | None) -> None:
+        if groupby is not None and groupby not in self._obj.columns:
+            msg = f"Groupby column {groupby!r} not found in DataFrame"
+            raise ValueError(msg)
+
+    def _aggregate(
+        self, data: pd.DataFrame, how: str, groupby: str | None
+    ) -> pd.DataFrame:
+        """``"mean"`` or ``"sum"`` of the formula columns of ``data``, over all rows or per group.
+
+        ``data`` shares the index of the accessor's data, which holds the ``groupby`` column.
+        The result is tagged with the accessor's current ``petro_units``.
+        """
+        cols = _core_formula_cols(self._obj)
+        if groupby is not None:
+            result = data.groupby(self._obj[groupby])[cols].agg(how)
+        else:
+            result = pd.DataFrame({col: [data[col].agg(how)] for col in cols})
+        result.attrs["petro_units"] = self._units()
+        return result
+
     def mean(
         self,
         *,
@@ -264,13 +324,12 @@ class _BaseAccessor(_CleaningAccessor):
                 or if an array-like *weights* has a different length than
                 the number of rows.
         """
-        if groupby is not None and groupby not in self._obj.columns:
-            msg = f"Groupby column {groupby!r} not found in DataFrame"
-            raise ValueError(msg)
+        self._check_groupby(groupby)
 
         if weights is None:
-            weight_series = None
-        elif isinstance(weights, str):
+            return self._aggregate(self._obj, "mean", groupby)
+
+        if isinstance(weights, str):
             if weights not in self._obj.columns:
                 msg = f"Weights column {weights!r} not found in DataFrame"
                 raise ValueError(msg)
@@ -285,25 +344,14 @@ class _BaseAccessor(_CleaningAccessor):
                 raise ValueError(msg)
             weight_series = pd.Series(weights, index=self._obj.index, dtype=float)
 
-        cols = _core_formula_cols(self._obj)
-
-        if weight_series is None:
-            if groupby is not None:
-                result = self._obj.groupby(groupby)[cols].mean()
-            else:
-                result = pd.DataFrame({col: [self._obj[col].mean()] for col in cols})
-        else:
-            weighted = self._obj[cols].mul(weight_series, axis=0)
-            if groupby is not None:
-                weight_sums = weight_series.groupby(self._obj[groupby]).sum()
-                grouped = weighted.groupby(self._obj[groupby]).sum()
-                result = grouped.div(weight_sums, axis=0)
-            else:
-                weight_sum = weight_series.sum()
-                result = pd.DataFrame(
-                    {col: [weighted[col].sum() / weight_sum] for col in cols}
-                )
-
+        weighted = self._obj[_core_formula_cols(self._obj)].mul(weight_series, axis=0)
+        result = self._aggregate(weighted, "sum", groupby)
+        total = (
+            weight_series.sum()
+            if groupby is None
+            else weight_series.groupby(self._obj[groupby]).sum()
+        )
+        result = result.div(total, axis=0)
         result.attrs["petro_units"] = self._units()
         return result
 
@@ -327,19 +375,8 @@ class _BaseAccessor(_CleaningAccessor):
         Raises:
             ValueError: If *groupby* names a missing column.
         """
-        if groupby is not None and groupby not in self._obj.columns:
-            msg = f"Groupby column {groupby!r} not found in DataFrame"
-            raise ValueError(msg)
-
-        cols = _core_formula_cols(self._obj)
-
-        if groupby is not None:
-            result = self._obj.groupby(groupby)[cols].sum()
-        else:
-            result = pd.DataFrame({col: [self._obj[col].sum()] for col in cols})
-
-        result.attrs["petro_units"] = self._units()
-        return result
+        self._check_groupby(groupby)
+        return self._aggregate(self._obj, "sum", groupby)
 
     def select(
         self,
@@ -445,31 +482,99 @@ class _BaseAccessor(_CleaningAccessor):
 
 @pd.api.extensions.register_dataframe_accessor("mineral")
 class MineralAccessor(_CleaningAccessor):
-    """General-purpose accessor for microprobe DataFrames (``df.mineral``)."""
+    """Mineral recalculation of oxide analyses (``df.mineral``).
+
+    Every method takes a [`Mineral`][petropandas._minerals.Mineral] instance
+    (``Grt``, ``Cpx``, a THERMOCALC ``TC_g``, ...) that says how the analyses are
+    normalised, how Fe³⁺ is estimated and how the sites are filled. All methods
+    read one structural-formula calculation, see `formula`, so results are
+    consistent with one another. The DataFrame should hold the analyses of *one*
+    mineral in oxide wt% (or in moles when ``attrs["petro_units"] == "moles"``).
+
+    Examples:
+        >>> from petropandas import Grt
+        >>> grt = df.oxides.select("Garnet", on="Mineral")
+        >>> grt.mineral.apfu(Grt)             # atoms per formula unit
+        >>> grt.mineral.end_members(Grt)      # mol% of Prp, Alm, Sps, Grs, ...
+        >>> grt.mineral.stoichiometry_quality(Grt).min()
+    """
 
     # -- helpers -------------------------------------------------------------
 
     def _oxide_cols(self) -> list[str]:
-        return _core_oxide_cols(self._obj)
+        return _core_oxide_cols(self._wt_obj())
 
     # -- mineral calculations ------------------------------------------------
 
+    def formula(self, mineral: Mineral) -> Formula:
+        """The structural `Formula` of the analyses for *mineral*, computed once.
+
+        Holds the preprocessed oxides, the analytical total, the cations before
+        (``ions_raw``) and after (``ions``) the Fe3+ split and the site
+        allocation (``sites``); ``apfu``, ``end_members`` and the stoichiometry
+        checks are all read from it. Keep the object when you need several
+        results, so the calculation is not repeated.
+
+        Args:
+            mineral: Mineral instance defining normalisation, Fe3+ strategy and sites.
+
+        Returns:
+            [`Formula`][petropandas._formula.Formula] with one row per analysis.
+
+        Examples:
+            >>> f = grt.mineral.formula(Grt)
+            >>> f.ions.head()           # cations after the Fe3+ split
+            >>> f.end_members()
+        """
+        return mineral.formula(self._wt_obj(), self._units())
+
     def apfu(self, mineral: Mineral) -> pd.DataFrame:
-        """Compute element APFU for a mineral, with valence splits."""
-        return mineral.apfu(self._obj, units=self._units())
+        """Atoms per formula unit of a mineral, with Fe3+ split by the mineral's strategy.
+
+        Args:
+            mineral: Mineral instance, e.g. ``Grt``.
+
+        Returns:
+            DataFrame of ion columns (``Si{4+}``, ``Fe{2+}``, ``Fe{3+}``, ...), ordered by
+            decreasing charge then increasing ionic radius. Only the cations that fit
+            the mineral's ideal total are kept; use ``formula(mineral).ions`` for the
+            full cation sum.
+        """
+        return mineral.formula(self._wt_obj(), self._units()).apfu()
 
     def site_allocations(self, mineral: Mineral) -> pd.DataFrame:
-        """Compute site allocations with hierarchical (site, cation) columns."""
-        return mineral.site_allocations(self._obj, units=self._units())
+        """Allocate the cations of the formula to the crystallographic sites of a mineral.
+
+        Args:
+            mineral: Mineral instance whose ``site_definitions`` give the sites,
+                their capacity and the filling priority.
+
+        Returns:
+            DataFrame with ``(site, ion)`` tuple columns, e.g. ``("Z", "Si{4+}")``,
+            ``("X", "Fe{2+}")``. Cations that do not fit any site are left out.
+        """
+        return mineral.formula(self._wt_obj(), self._units()).site_allocations()
 
     def end_members(self, mineral: Mineral, **kwargs: object) -> pd.DataFrame:
-        """Compute end-member proportions for a mineral.
+        """End-member proportions of a mineral, in mol% summing to 100.
 
-        Extra keyword arguments (e.g. ``order_parameters`` for hpxeos
-        ``Phase`` order-disorder variables) are forwarded to the mineral's
-        own ``end_members`` method.
+        Args:
+            mineral: Mineral instance defining the end-members (``Grt``: Prp, Alm,
+                Sps, Grs, Adr, Uvr; an hpxeos ``TC_*`` phase: its thermodynamic
+                end-members).
+            **kwargs: Forwarded to the mineral's own ``end_members`` method, e.g.
+                ``order_parameters={"Q": 0.2}`` for hpxeos phases with order-disorder
+                variables (not declared ones default to fully disordered, 0).
+
+        Returns:
+            DataFrame with one column per end-member. hpxeos phases may give
+            negative proportions, as THERMOCALC does.
+
+        Examples:
+            >>> grt.mineral.end_members(Grt).round(1)
+            >>> bt.mineral.end_members(TC_bi, order_parameters={"Q": 0.2})
         """
-        return mineral.end_members(self._obj, units=self._units(), **kwargs)
+        return mineral.formula(self._wt_obj(), self._units()).end_members(**kwargs)
 
     def variables(self, phase: Phase) -> pd.DataFrame:
         """Compute an hpxeos Phase's site fractions and compositional variables.
@@ -491,8 +596,7 @@ class MineralAccessor(_CleaningAccessor):
             DataFrame with the phase's site-fraction columns followed by
             its compositional-variable columns, one row per analysis.
         """
-        units = self._units()
-        raw = phase._raw_apfu(self._obj, units=units)
+        raw = phase.formula(self._wt_obj(), self._units()).ions
         phase._validate_columns(raw)
         site_fractions = phase.site_fractions(raw)
         variables = phase.variables(site_fractions)
@@ -511,7 +615,8 @@ class MineralAccessor(_CleaningAccessor):
 
         Columns in the returned DataFrame:
 
-        * ``analytical_total`` — Oxide wt% sum vs mineral-specific ideal range.
+        * ``analytical_total`` — Oxide wt% sum vs mineral-specific ideal range; for
+          halogen-bearing minerals (``Ap``, ``Bt``, ``Ms``, ``Amp``) F + Cl − O ≡ F,Cl is included.
         * ``cation_deviation`` — Total APFU vs ideal cation count (NaN if
           mineral does not define ``ideal_cations``).
         * ``charge_balance`` — Total positive charge vs expected from oxygen
@@ -524,41 +629,7 @@ class MineralAccessor(_CleaningAccessor):
         * ``tetrahedral_fill`` — T-site sum vs T-site capacity (NaN if no
           T-site defined).
         """
-        df = self._obj
-        oxide_cols = self._oxide_cols()
-        units = self._units()
-
-        try:
-            apfu_df = mineral._raw_apfu(df, units=units)
-            fe_split_ok = True
-        except KeyError:
-            apfu_df = _calc.to_apfu(df, n_oxygens=mineral.n_oxygens, units=units)
-            fe_split_ok = False
-        site_alloc = mineral._allocate_sites(apfu_df)
-
-        result = pd.DataFrame(
-            {
-                "analytical_total": _calc.score_analytical_total(
-                    df[oxide_cols].sum(axis=1), mineral.analytical_total_range
-                ),
-                "cation_deviation": _calc.score_cation_deviation(
-                    apfu_df, mineral.ideal_cations
-                ),
-                "charge_balance": _calc.score_charge_balance(
-                    apfu_df, mineral.n_oxygens
-                ),
-                "fe3+_validity": _calc.score_fe3_validity(apfu_df, fe_split_ok),
-                "site_vacancies": _calc.score_site_vacancies(
-                    site_alloc, mineral.site_definitions
-                ),
-                "leftover_cations": _calc.score_leftover_cations(apfu_df, site_alloc),
-                "tetrahedral_fill": _calc.score_tetrahedral_fill(
-                    site_alloc, mineral.site_definitions
-                ),
-            },
-            index=df.index,
-        )
-        return result.dropna(axis=1, how="all")
+        return mineral.formula(self._wt_obj(), self._units()).check()
 
     def stoichiometry_quality(self, mineral: Mineral) -> pd.Series:
         """Overall stoichiometry quality score for a mineral, in [0, 1].
@@ -573,24 +644,7 @@ class MineralAccessor(_CleaningAccessor):
             ``leftover_cations`` scores from `check_stoichiometry`
             (each 0-1, so the mean is too).
         """
-        df = self._obj
-        units = self._units()
-
-        try:
-            apfu_df = mineral._raw_apfu(df, units=units)
-        except KeyError:
-            apfu_df = _calc.to_apfu(df, n_oxygens=mineral.n_oxygens, units=units)
-        site_alloc = mineral._allocate_sites(apfu_df)
-
-        cation_deviation = _calc.score_cation_deviation(apfu_df, mineral.ideal_cations)
-        site_vacancies = _calc.score_site_vacancies(
-            site_alloc, mineral.site_definitions
-        )
-        leftover_cations = _calc.score_leftover_cations(apfu_df, site_alloc)
-
-        result = (cation_deviation + site_vacancies + leftover_cations) / 3.0
-        result.name = "stoichiometry_quality"
-        return result
+        return mineral.formula(self._wt_obj(), self._units()).quality()
 
 
 # ---------------------------------------------------------------------------
@@ -634,13 +688,28 @@ class OxidesAccessor(_CodaMixin, _BaseAccessor):
         return _Parts(data, ones, "wt%", data, raw, raw_scale)
 
     def __call__(self) -> pd.DataFrame:
-        """Return a copy with only recognised oxide columns in wt%."""
-        units = self._obj.attrs.get("petro_units", "wt%")
-        result = _calc.convert(self._obj, "wt%", from_unit=units)
+        """Cleaned copy with only the recognised oxide columns, in wt%.
+
+        Converts from the current unit (``attrs["petro_units"]``, wt% by default);
+        columns recorded in ppm or ppb are scaled to wt%. Aliases are renamed
+        (``FeOt`` to ``FeO``), missing values become 0 and negatives are clipped.
+
+        Returns:
+            DataFrame of oxide columns in wt%, with ``attrs["petro_units"] == "wt%"``.
+
+        Raises:
+            ValueError: If the data are element contents (``df.elements()``), which
+                carry no oxygen.
+
+        Examples:
+            >>> df.oxides().sum(axis=1)     # analytical totals
+            >>> df.oxides().moles().oxides()   # round-trip back to wt%
+        """
+        self._refuse_elements("oxides")
+        src = self._wt_obj()
+        result = _calc.convert(src, "wt%", from_unit=self._units())
         cols = _core_oxide_cols(result)
-        out = result[cols].copy()
-        out.attrs["petro_units"] = "wt%"
-        return out
+        return _attrs.carry(src, result[cols].copy(), units="wt%")
 
     def sorted(self) -> pd.DataFrame:
         """Return oxide wt% with columns in standard petrological order.
@@ -724,6 +793,35 @@ class OxidesAccessor(_CodaMixin, _BaseAccessor):
         result.attrs["petro_units"] = "wt%"
         return result
 
+    def oxygen_equivalent(self) -> pd.Series:
+        """Oxygen equivalent of F and Cl (O ≡ F,Cl) in wt%.
+
+        Returns:
+            Series ``0.421·F + 0.226·Cl`` per row, see
+            the Theory page on formula recalculation.
+        """
+        result = _calc.oxygen_equivalent(self._wt_obj())
+        result.name = "O=F,Cl"
+        return result
+
+    def total(self, correct_halogens: bool = True) -> pd.Series:
+        """Analytical total of oxides, F and Cl.
+
+        Args:
+            correct_halogens: Subtract the oxygen equivalent of F and Cl
+                (default), as microprobe totals are reported.
+
+        Returns:
+            Series of the total in wt% per row.
+        """
+        wt = self._wt_obj()
+        cols = [*_core_oxide_cols(wt), *[c for c in ("F", "Cl") if c in wt.columns]]
+        result = wt[cols].sum(axis=1)
+        if correct_halogens:
+            result = result - _calc.oxygen_equivalent(wt)
+        result.name = "total"
+        return result
+
     def apatite_correction(self) -> pd.DataFrame:
         """Remove CaO bound in apatite and zero P₂O₅.
 
@@ -770,13 +868,17 @@ class MolesAccessor(_CodaMixin, _BaseAccessor):
         return _Parts(data, ones, "moles", data, raw, raw_scale)
 
     def __call__(self) -> pd.DataFrame:
-        """Return oxide columns as molar proportions."""
-        units = self._obj.attrs.get("petro_units", "wt%")
-        result = _calc.convert(self._obj, "moles", from_unit=units)
+        """Oxide columns as molar proportions (wt% divided by molecular weight).
+
+        Auto-converts from the current unit, so ``df.cations(n_oxygens=12).moles()`` works.
+
+        Returns:
+            DataFrame of oxide columns in moles, with ``attrs["petro_units"] == "moles"``.
+        """
+        src = self._wt_obj()
+        result = _calc.convert(src, "moles", from_unit=self._units())
         cols = _core_formula_cols(result)
-        out = result[cols].copy()
-        out.attrs["petro_units"] = "moles"
-        return out
+        return _attrs.carry(src, result[cols].copy(), units="moles")
 
 
 # ---------------------------------------------------------------------------
@@ -825,19 +927,25 @@ class CationsAccessor(_CodaMixin, _BaseAccessor):
         Returns:
             DataFrame with ion-named columns (e.g. ``"Si{4+}"``, ``"Fe{2+}"``).
         """
-        units = self._obj.attrs.get("petro_units", "wt%")
+        units = self._units()
         if units == "apfu":
             return self._obj
-        oxide_cols = _core_oxide_cols(self._obj)
-        total = self._obj[oxide_cols].sum(axis=1) if oxide_cols else None
+        self._refuse_elements("cations")
+        src = self._drop_trace_columns(self._wt_obj())
+        oxide_cols = _core_oxide_cols(src)
+        total = src[oxide_cols].sum(axis=1) if oxide_cols else None
         result = _calc.convert(
-            self._obj,
+            src,
             "apfu",
             from_unit=units,
             n_oxygens=n_oxygens,
             n_cations=n_cations,
         )
-        result.attrs["petro_units"] = "apfu"
+        # F, Cl and other non-oxide anions are not cations: they stay in
+        # ``elements()`` and ``moles()`` but are dropped here.
+        ions = {_calc._oxide_to_ion_col(c) for c in oxide_cols}
+        result = result[[c for c in result.columns if c in ions]]
+        _attrs.carry(src, result, units="apfu")
         result.attrs["petro_n_oxygens"] = n_oxygens
         result.attrs["petro_n_cations"] = n_cations
         result.attrs["petro_total"] = total
@@ -860,6 +968,67 @@ class CationsAccessor(_CodaMixin, _BaseAccessor):
 
 
 # ---------------------------------------------------------------------------
+# ElementsAccessor — element mass from oxides and element columns
+# ---------------------------------------------------------------------------
+
+
+@pd.api.extensions.register_dataframe_accessor("elements")
+class ElementsAccessor(_BaseAccessor):
+    """Callable accessor (``df.elements``): every analyte as its element.
+
+    ``df.elements()`` returns the element content of each row: an oxide gives
+    its cation element (K from K2O, Al from Al2O3; FeO and Fe2O3 add up to
+    Fe), an element column (``Zr``, ``Rb_ppm``) is scaled from its unit. Use
+    it on whole-rock reports that mix wt% oxides with ppm or ppb elements.
+
+    Columns without a recorded unit follow the bulk-rock convention: oxides are
+    wt%, single elements ppm (``C``, ``S``, ``F``, ``Cl``, ``H`` and ``N`` warn;
+    record their unit with ``df.bulk.set_units``). Oxygen is lost on the way,
+    so the result converts to moles (``df.elements().moles()``) but not to
+    cations or oxides, which raise ``ValueError``.
+    """
+
+    def __call__(self, units: str = "wt%") -> pd.DataFrame:
+        """Element contents in *units* (``"wt%"``, ``"ppm"``, ``"ppb"``, ...).
+
+        When an element is given both as an oxide and as an element column
+        (``K2O`` and ``K``), the oxide is used and the clash is listed in
+        ``attrs["petro_dropped"]``.
+
+        Returns:
+            DataFrame of elements, with ``attrs["petro_part_units"]`` naming
+            the unit of every column and ``attrs["petro_basis"] == "elements"``.
+        """
+        target = _units.canonical_unit(units)
+        src = self._obj
+        if self._units() != "wt%":
+            src = _calc.convert(src, "wt%", from_unit=self._units())
+        wt = _units.to_wt(src, infer=True)
+        elements, dropped = _calc.to_elements(wt, is_element=_units._is_element)
+        out = elements / _units.to_wt_factor(target)
+        _attrs.carry(
+            self._obj,
+            out,
+            units="wt%",
+            drop=("petro_dl", "petro_methods"),
+        )
+        out.attrs["petro_part_units"] = dict.fromkeys(out.columns, target)
+        out.attrs["petro_basis"] = "elements"
+        if dropped:
+            out.attrs["petro_dropped"] = dropped
+        return out
+
+    def select(self, elements: Sequence[str], units: str = "wt%") -> pd.DataFrame:
+        """Only the given elements (missing ones are 0), in *units*."""
+        out = self(units)
+        sel = pd.DataFrame(
+            {el: out[el] if el in out.columns else 0.0 for el in elements},
+            index=out.index,
+        )
+        return _attrs.carry(out, sel)
+
+
+# ---------------------------------------------------------------------------
 # BulkAccessor — bulk rock geochemistry
 # ---------------------------------------------------------------------------
 
@@ -875,8 +1044,6 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
     ppb elements; see `set_units`). Unit suffixes in headers (``"Rb_ppm"``,
     ``"Au [ppb]"``) are read on first access.
     """
-
-    _parse_unit_headers = True
 
     def _coda_parts(self, columns: Sequence[str] | None, units: object) -> _Parts:
         extra = list(columns or [])
@@ -1037,9 +1204,20 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         return out
 
     def __call__(self) -> pd.DataFrame:
-        """Return a cleaned copy with only oxide and element columns in wt%."""
-        cols = _core_formula_cols(self._obj)
-        return self._obj[cols].copy()
+        """Cleaned copy with only the oxide and element columns, in wt%.
+
+        Columns in ppm or ppb are scaled to wt%; bare element columns are read
+        as ppm, unlike in the other accessors.
+
+        Returns:
+            DataFrame in wt%.
+        """
+        src = self._obj
+        if self._units() != "wt%":
+            src = _calc.convert(src, "wt%", from_unit=self._units())
+        wt = _units.to_wt(src[_core_formula_cols(src)], infer=True)
+        wt.attrs["petro_units"] = "wt%"
+        return wt
 
     def fractionate(
         self,
@@ -1140,91 +1318,98 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         result.attrs["petro_units"] = "wt%"
         return result
 
-    def cipw_simple(self) -> pd.DataFrame:
-        """Compute CIPW normative mineralogy (simple version).
+    def melt_components(self) -> pd.DataFrame:
+        """Cation fractions and cation ratio ``M`` of a melt (or glass, or whole rock taken as melt).
 
-        Requires major oxides in wt% (at minimum SiO₂, Al₂O₃,
-        Fe₂O₃, FeO, MgO, CaO, Na₂O, K₂O).  Missing optional
-        oxides default to 0.
+        The molar cation fractions of Si, Ti, Al, Fe (total), Mg, Ca, Na and K, renormalised to a sum
+        of one, plus ``M`` = (Na + K + 2 Ca)/(Al Si) of Watson and Harrison (1983) and
+        ``Mg#`` = Mg/(Mg + Fe). Other oxides are not part of the sum.
 
         Returns:
-            DataFrame with normative mineral columns (Qz, Or, Ab,
-            An, Di, Hy, Mt, Il, Ap, etc.) in wt%.
+            DataFrame with ``Si{4+}``, ..., ``K{+}``, ``M`` and ``Mg#``, indexed like the input.
         """
-        return _calc.cipw_norm_simple(self())
+        return _calc.melt_components(self())
 
     def cipw(
         self,
         *,
-        normsum: bool = False,
-        cancrinite: bool = False,
-        spinel: bool = False,
-        complete_results: bool = False,
+        fe_adjust: Literal["auto", "middlemost", "lemaitre", "ratio", "none"] = "auto",
+        rock: str | Sequence[str] = "volcanic",
+        fe_ratio: float | Sequence[float] | None = None,
+        normalize: bool = True,
+        carbonate: str | Sequence[str] = "calcite",
+        minor: bool = True,
+        group: bool = False,
+        details: bool = False,
     ) -> pd.DataFrame:
-        """Compute the standard CIPW norm (GCDkit-faithful).
+        """CIPW norm: the Standard Igneous Norm of Verma et al. (2003).
 
-        Port of CIPW() from GCDkit/inst/Norms/CIPW.r.  Requires major
-        oxides in wt% (at minimum SiO₂, Al₂O₃, Fe₂O₃, FeO, MgO, CaO,
-        Na₂O, K₂O).  Missing optional oxides default to 0.
+        Oxides in wt% (SiO₂ to P₂O₅; absent ones count as zero) are recalculated to 100 wt%
+        anhydrous, the iron is partitioned between FeO and Fe₂O₃ if asked, and the norm is
+        allocated in the sequence of the Standard Igneous Norm with molecular weights corrected
+        for the merged minor oxides, so that the minerals add up to the adjusted analysis
+        (``details=True`` shows the ``Closure``). See the theory page for the equations.
+        Minerals are named by their IMA symbols; ``Ns`` and ``Ks`` (Na₂SiO₃, K₂SiO₃) are norm
+        components without an IMA symbol. Hypersthene is reported as ``En`` + ``Fs`` (or
+        ``Opx`` with ``group=True``).
 
         Args:
-            normsum: If True, normalise the norm so the mineral sum
-                equals 100.
-            cancrinite: If True, form cancrinite (Nc) from Na₂O + CO₂
-                before the calcite step.
-            spinel: If True, form spinel (Sp) from corundum + (Mg,Fe)O
-                when SiO₂ < 45 (molar).
-            complete_results: If True, keep all normative-mineral columns
-                including sub-mineral splits (En, Fs, Fo, Fa, MgDi,
-                FeDi) and columns that are zero for every sample.
+            fe_adjust: Iron oxidation. ``"auto"`` keeps FeO and Fe₂O₃ where both are measured
+                and partitions the total iron of the other rows with Middlemost (1989);
+                ``"middlemost"``, ``"lemaitre"`` (Le Maitre, 1976) and ``"ratio"`` (a fixed
+                *fe_ratio*) partition every row; ``"none"`` uses the analysis as it is.
+            rock: ``"volcanic"`` or ``"plutonic"``, a single value or one per row (a column of
+                the frame by name), for ``fe_adjust="lemaitre"``.
+            fe_ratio: Fe₂O₃/FeO by mass for ``fe_adjust="ratio"``, a number or one per row.
+            normalize: Recalculate to 100 wt% before the norm.
+            carbonate: ``"calcite"`` (CO₂ as CaCO₃), ``"natrite"`` (Na₂CO₃ first, then calcite)
+                or ``"free"`` (CO₂ is left out of the minerals); a single value or one per row
+                (a column name).
+            minor: Include CO₂, SO₃, F, Cl, S and the trace elements Zr, Ba, Sr, Rb, Cs, Li, Ni,
+                Co, Cr and V (Option B of Verma et al.; ppm columns are scaled). ``False``
+                uses the major oxides only (Option A). F, Cl and S count as wt% unless a unit
+                is recorded.
+            group: Report ``Cpx`` (Di + Hd), ``Opx`` (En + Fs) and ``Ol`` (Fo + Fa).
+            details: Add ``Fe_ratio``, the free components (``Free_P2O5`` ...), ``Free_O`` (the
+                oxygen displaced by F, Cl and S), ``DefSiO2`` (silica deficiency left after all
+                undersaturated minerals), ``Sum_adj`` and ``Closure``.
 
         Returns:
-            DataFrame indexed like the input, with normative-mineral
-            columns in wt% named per GCDkit convention (Q, Or, Ab, An,
-            Di, Hy, Mt, Il, Ap, …) plus a ``Total`` column.
+            DataFrame in wt% indexed like the input, one column per norm mineral that occurs
+            plus ``Total``. Rows without SiO₂ are NaN; no row is dropped.
+
+        Examples:
+            >>> from petropandas.data import cipw_almishwat2015 as df
+            >>> norm = df.bulk.cipw(fe_adjust="none")
+            >>> {"Qz", "Or", "Ab", "An", "Total"} <= set(norm.columns)
+            True
         """
-        return _calc.cipw_norm(
-            self(),
-            normsum=normsum,
-            cancrinite=cancrinite,
-            spinel=spinel,
-            complete_results=complete_results,
+        plain = self._wt_obj() if self._units() == "wt%" else self()
+        stored = _units.stored_units(self._obj)
+        el = [e for e in _cipw.TRACES if e in plain.columns]
+        trace = plain[el].copy()
+        for e in el:  # a bare element is ppm; one with a recorded unit is already wt%
+            if e not in stored:
+                trace[e] = trace[e] * _units.to_wt_factor(_units.infer_unit(e))
+
+        def per_row(value):
+            if isinstance(value, str) and value in plain.columns:
+                return plain[value].to_numpy()
+            return value
+
+        res = _cipw.cipw_norm(
+            _cipw.collect_inputs(plain, trace, minor=minor),
+            fe_adjust=fe_adjust,
+            rock=per_row(rock),
+            fe_ratio=fe_ratio,
+            normalize=normalize,
+            carbonate=per_row(carbonate),
+            group=group,
+            details=details,
         )
-
-    def cipwhb(
-        self,
-        *,
-        normsum: bool = False,
-        cancrinite: bool = False,
-        spinel: bool = False,
-        complete_results: bool = False,
-    ) -> pd.DataFrame:
-        """Compute the CIPW norm with hornblende/biotite recasting.
-
-        Port of CIPWhb() from GCDkit/inst/Norms/CIPWhb.r.  Mafic
-        components are recast into biotite (Bi) and hornblende (Hbl)
-        instead of diopside/hypersthene/olivine.
-
-        Args:
-            normsum: If True, normalise the norm so the mineral sum
-                equals 100.
-            cancrinite: If True, form cancrinite (Nc) from Na₂O + CO₂.
-            spinel: If True, form spinel when SiO₂ < 45 (molar).
-            complete_results: If True, keep all normative-mineral columns
-                including sub-mineral splits and zero-only columns.
-
-        Returns:
-            DataFrame indexed like the input, with normative-mineral
-            columns in wt% named per GCDkit convention (Q, Or, Ab, An,
-            Bi, Hbl, Act, Ed, …) plus a ``Total`` column.
-        """
-        return _calc.cipw_norm_hb(
-            self(),
-            normsum=normsum,
-            cancrinite=cancrinite,
-            spinel=spinel,
-            complete_results=complete_results,
-        )
+        res.attrs["petro_norm"] = "CIPW (Verma et al., 2003)"
+        res.attrs["petro_non_ima"] = list(_cipw.NON_IMA)
+        return _attrs.carry(plain, res, units="wt%")
 
     def alumina_saturation(self, classify: bool = False) -> pd.DataFrame:
         """Compute alumina saturation indices (A/NK, A/CNK).
@@ -1247,6 +1432,34 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
             classes[a_cnk >= 1.0] = "peraluminous"
             classes[a_nk < 1.0] = "peralkaline"
             result["shand_class"] = classes
+        return result
+
+    def anhydrous(self, to: float = 100.0) -> pd.DataFrame:
+        """Drop LOI, H₂O, CO₂, S, F and Cl and renormalise to *to* wt%.
+
+        The usual basis for CIPW norms, TAS and Harker diagrams.
+
+        Args:
+            to: Target row sum (default 100).
+
+        Returns:
+            Anhydrous oxide wt%.
+        """
+        result = _calc.anhydrous(self._wt_obj(), to=to)
+        result.attrs["petro_units"] = "wt%"
+        return result
+
+    def loi_corrected(self) -> pd.Series:
+        """LOI plus the oxygen gained by FeO oxidising on ignition (≈ 0.111·FeO).
+
+        Valid for titrated FeO only. Never add LOI to H₂O, CO₂, F or Cl: LOI
+        already contains a variable part of them.
+
+        Returns:
+            Series of the corrected LOI in wt%.
+        """
+        result = _calc.loi_corrected(self._wt_obj())
+        result.name = "LOI_corrected"
         return result
 
     def oxide_ratios(self) -> pd.DataFrame:
@@ -1412,8 +1625,12 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         Returns:
             DataFrame with columns in *system_cols* order.
         """
-        work = _calc.fe2o3_to_feo(self())
-        work = _calc.apatite_correction(work)
+        # oxides in wt%: trace elements must count neither as wt% nor in the H₂O deficit
+        src = self._obj
+        if self._units() != "wt%":
+            src = _calc.convert(src, "wt%", from_unit=self._units())
+        oxides = src[[c for c in _core_formula_cols(src) if _core_is_oxide(c)]]
+        work = _calc.apatite_correction(_calc.fe2o3_to_feo(_units.to_wt(oxides)))
 
         # ---- H₂O handling --------------------------------------------------
         if "H2O" in system_cols and "H2O" not in work.columns:
@@ -1445,9 +1662,9 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
     def TCbulk(
         self,
         *,
-        system: str = ppconfig.default_system,
-        oxygen: float = ppconfig.default_oxygen,
-        H2O: float = ppconfig.default_H2O,
+        system: str | None = None,
+        oxygen: float | None = None,
+        H2O: float | None = None,
         dataframe: bool = False,
     ) -> pd.DataFrame | None:
         """Print oxides formatted as a THERMOCALC bulk script.
@@ -1467,6 +1684,9 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         Returns:
             DataFrame when *dataframe* is True, otherwise None (printed).
         """
+        system = ppconfig.default_system if system is None else system
+        oxygen = ppconfig.default_oxygen if oxygen is None else oxygen
+        H2O = ppconfig.default_H2O if H2O is None else H2O
         if system not in _TC_SYSTEMS:
             msg = f"Invalid system: {system!r} (choose from {sorted(_TC_SYSTEMS)})"
             raise ValueError(msg)
@@ -1495,9 +1715,9 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
     def Perplexbulk(
         self,
         *,
-        system: str = ppconfig.default_system,
-        oxygen: float = ppconfig.default_oxygen,
-        H2O: float = ppconfig.default_H2O,
+        system: str | None = None,
+        oxygen: float | None = None,
+        H2O: float | None = None,
         dataframe: bool = False,
     ) -> pd.DataFrame | None:
         """Print oxides formatted as a PerpleX thermodynamic component list.
@@ -1518,6 +1738,9 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         Returns:
             DataFrame when *dataframe* is True, otherwise None (printed).
         """
+        system = ppconfig.default_system if system is None else system
+        oxygen = ppconfig.default_oxygen if oxygen is None else oxygen
+        H2O = ppconfig.default_H2O if H2O is None else H2O
         if system not in _PERPLEX_SYSTEMS:
             msg = f"Invalid system: {system!r} (choose from {sorted(_PERPLEX_SYSTEMS)})"
             raise ValueError(msg)
@@ -1546,10 +1769,10 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
     def MAGEMin(
         self,
         *,
-        db: str = ppconfig.default_db,
-        sys_in: str = ppconfig.default_sys_in,
-        oxygen: float = ppconfig.default_oxygen,
-        H2O: float = ppconfig.default_H2O,
+        db: str | None = None,
+        sys_in: str | None = None,
+        oxygen: float | None = None,
+        H2O: float | None = None,
         title: str | None = None,
         comment: str = "petropandas",
         dataframe: bool = False,
@@ -1581,6 +1804,10 @@ class BulkAccessor(_CodaMixin, _BaseAccessor):
         Returns:
             DataFrame when *dataframe* is True, otherwise None (printed).
         """
+        db = ppconfig.default_db if db is None else db
+        sys_in = ppconfig.default_sys_in if sys_in is None else sys_in
+        oxygen = ppconfig.default_oxygen if oxygen is None else oxygen
+        H2O = ppconfig.default_H2O if H2O is None else H2O
         if db not in _MAGEMIN_SYSTEMS:
             msg = f"Invalid database: {db!r} (choose from {sorted(_MAGEMIN_SYSTEMS)})"
             raise ValueError(msg)

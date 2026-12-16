@@ -29,3 +29,11 @@ petropandas provides publication-ready plotting classes built on matplotlib.
 ## GresensPlot
 
 ::: petropandas._plotting.GresensPlot
+
+## PTPlot
+
+::: petropandas._plotting.PTPlot
+
+## CalibrationComparePlot
+
+::: petropandas._plotting.CalibrationComparePlot

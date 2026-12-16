@@ -1,36 +1,38 @@
 # Bulk rock calculations
 
-The `df.bulk` accessor holds whole-rock tools: normative mineralogy, alumina
-saturation, common oxide ratios, input for thermodynamic modelling software and
-mineral fractionation. It also carries everything on `df.oxides` (`mean()`,
-`normalize()`, `select()`, …). Mass balance and compositional data analysis have
-their own pages: [Mass balance](mass-balance.md) and
-[Compositional data](compositional-data.md).
+**You will learn** to read laboratory reports, compute oxide ratios, alumina saturation and CIPW norms, plot
+classification diagrams, average EPMA areas, write input for thermodynamic software and remove a fractionating mineral.
+
+!!! info "Background"
+    Definitions and references: [Theory → Bulk rock](../theory/bulk-rock.md). Mass balance and compositional data have
+    their own tutorials: [Mass balance](mass-balance.md) and [Compositional data](compositional-data.md).
+
+The `df.bulk` accessor holds the whole-rock tools and everything on `df.oxides` (`mean()`, `normalize()`, `select()`, …).
 
 ## Whole-rock analyses
 
-`sazava` holds 14 whole-rock analyses of the Sázava and Požáry intrusions and
-associated basic rocks (Central Bohemian Plutonic Complex):
+`cipw_almishwat2015` holds 119 whole-rock analyses of volcanic and plutonic rocks from textbook compilations, with the
+norm published with them ([Al-Mishwat, 2015](../theory/bulk-rock.md#references)). The tutorial uses the oxides:
 
 ```python
 from petropandas import Grt, ScatterPlot, TernaryPlot, pd
-from petropandas.data import bulk, grt_profile, sazava
+from petropandas.data import bulk, cipw_almishwat2015, grt_profile
 
-rocks = sazava.set_index("Sample")
-rocks[
-    ["Intrusion", "Petrology", "SiO2", "Al2O3", "FeO", "Fe2O3", "MgO", "CaO"]
-].head()
+oxides = ["SiO2", "TiO2", "Al2O3", "Fe2O3", "FeO", "MnO", "MgO", "CaO", "Na2O", "K2O", "P2O5"]
+rocks = cipw_almishwat2015.set_index("Sample")[["Type", *oxides]]
+rocks["Type"] = rocks["Type"].map({"V": "volcanic", "P": "plutonic"})
+rocks[["Type", "SiO2", "Al2O3", "FeO", "Fe2O3", "MgO", "CaO"]].head()
 ```
 
 <!-- output -->
 ``` { .text .output }
-       Intrusion               Petrology   SiO2  Al2O3   FeO  Fe2O3   MgO   CaO
+              Type   SiO2  Al2O3   FeO  Fe2O3    MgO    CaO
 Sample
-Sa-1      Sazava  bi-amph quartz diorite  59.98  16.42  5.46   1.35  3.21  7.04
-Sa-2      Sazava  bi-amph quartz diorite  55.17  17.00  5.26   2.66  3.67  8.22
-Sa-3      Sazava  bi-amph quartz diorite  55.09  17.59  5.81   2.13  3.52  8.20
-Sa-4      Sazava  bi-amph quartz diorite  50.72  17.57  7.65   2.19  5.18  9.92
-Sa-7      Sazava        bi-amph tonalite  57.73  18.82  5.43   1.00  2.82  7.47
+BARK1     plutonic  42.80  10.15  9.90   2.71  13.10  12.27
+BARK2     plutonic  75.20  12.27  1.89   0.63   0.27   0.81
+HORNBLND  plutonic  48.40   7.27  9.53   2.44  15.86  11.25
+MC-14     volcanic  50.22  15.14  8.27   3.64   7.18  10.07
+MC-15     volcanic  50.80  15.25  7.23   2.91   8.27   9.83
 ```
 <!-- /output -->
 
@@ -129,6 +131,39 @@ S        1    1   0    0
 ```
 <!-- /output -->
 
+## Mixed units and elements
+
+A lab report mixes units: oxides in wt%, traces in ppm or ppb. Every accessor reads the unit of each column
+(from `attrs["petro_part_units"]`, a header suffix such as `Zr_ppm`, or, in `df.bulk` and `df.elements` only, the
+convention that a bare element is ppm), scales it to wt% and then does the calculation, so `df.moles()` of a
+report gives moles per 100 g for the oxides and the traces alike. `df.elements()` returns the element masses of
+the whole analysis instead: K from `K2O`, Al from `Al2O3`, Fe from `FeO` plus `Fe2O3`, and Zr from the ppm column.
+When an element is reported both as an oxide and on its own, the oxide wins and the dropped column is listed in
+`attrs["petro_dropped"]`:
+
+```python
+el = rep[["SiO2", "Al2O3", "K2O", "Rb", "Zr"]].replace("<dl", float("nan")).astype(float)
+el.attrs["petro_part_units"] = {"Rb": "ppm", "Zr": "ppm"}
+print(el.elements(units="ppm").round(0))
+print((el.elements().moles() * 1000).round(2))  # mmol per 100 g
+```
+
+<!-- output -->
+``` { .text .output }
+              Si       Al        K     Rb    Zr
+Sample
+G-1     345482.0  79124.0  36610.0  271.0  40.0
+B-2     222032.0  80447.0   3321.0    5.0  95.0
+             Si      Al      K    Rb    Zr
+Sample
+G-1     1230.13  293.25  93.63  0.32  0.04
+B-2      790.57  298.16   8.49  0.01  0.10
+```
+<!-- /output -->
+
+`df.elements().moles()` is the moles of each element in 100 g. `df.elements().cations()` raises: the oxygen of the
+analysis, and so the valence of the cations, is not known from elements alone.
+
 ## Oxide ratios and alumina saturation
 
 `oxide_ratios()` collects the ratios used in classification diagrams: total iron
@@ -140,13 +175,13 @@ rocks.bulk.oxide_ratios().head()
 
 <!-- output -->
 ``` { .text .output }
-         FeOT    Mg#  Na2O+K2O  K2O/Na2O  CaO/Na2O   SiO2  TiO2
+            FeOT    Mg#  Na2O+K2O  K2O/Na2O  CaO/Na2O   SiO2  TiO2
 Sample
-Sa-1    6.675  0.512      5.02     0.992     2.794  59.98  0.63
-Sa-2    7.653  0.554      5.06     0.506     2.446  55.17  0.71
-Sa-3    7.727  0.519      4.87     0.721     2.898  55.09  0.75
-Sa-4    9.621  0.547      4.43     0.565     3.505  50.72  0.83
-Sa-7    6.330  0.481      4.21     0.657     2.941  57.73  0.95
+BARK1     12.338  0.702      2.52     0.167     5.681  42.80  3.57
+BARK2      2.457  0.203      8.05     1.639     0.266  75.20  0.35
+HORNBLND  11.726  0.748      2.07     0.089     5.921  48.40  1.08
+MC-14     11.545  0.607      2.26     0.171     5.218  50.22  2.08
+MC-15      9.848  0.671      2.43     0.130     4.572  50.80  1.93
 ```
 <!-- /output -->
 
@@ -159,42 +194,22 @@ rocks.bulk.alumina_saturation(classify=True).head()
 
 <!-- output -->
 ``` { .text .output }
-         A/NK  A/CNK   shand_class
+           A/NK  A/CNK   shand_class
 Sample
-Sa-1    2.396  0.836  metaluminous
-Sa-2    2.307  0.762  metaluminous
-Sa-3    2.563  0.808  metaluminous
-Sa-4    2.751  0.719  metaluminous
-Sa-7    3.144  0.962  metaluminous
+BARK1     2.574  0.387  metaluminous
+BARK2     1.176  1.031  peraluminous
+HORNBLND  2.197  0.306  metaluminous
+MC-14     4.286  0.693  metaluminous
+MC-15     3.971  0.702  metaluminous
 ```
 <!-- /output -->
 
 ## CIPW norm
 
-Three variants of the CIPW norm are available:
-
-- `cipw_simple()` — a compact norm on the common oxides only;
-- `cipw()` — the full standard norm, a port of GCDkit's `CIPW()`, including
-  carbonate, sulphide and halogen minerals;
-- `cipwhb()` — GCDkit's `CIPWhb()`, which recasts the mafic components into biotite
-  and hornblende instead of diopside, hypersthene and olivine — more realistic for
-  hydrous granitoids.
-
-```python
-rocks.bulk.cipw_simple().head()
-```
-
-<!-- output -->
-``` { .text .output }
-           Ap     Il     Mt      Or      Ab      An      C      Di      Hy       Q
-Sample
-Sa-1    0.350  1.197  1.957  14.774  21.323  26.108  0.000   6.132  13.023  14.407
-Sa-2    0.371  1.349  3.857  10.046  28.431  26.282  0.000  10.507  10.559   6.518
-Sa-3    0.459  1.425  3.088  12.055  23.946  29.267  0.000   7.923  12.765   7.241
-Sa-4    0.415  1.577  3.175   9.455  23.946  30.512  0.000  13.688  17.424   0.000
-Sa-7    0.809  1.805  1.450   9.869  21.492  34.884  0.049   0.000  14.600  13.843
-```
-<!-- /output -->
+`cipw()` is the Standard Igneous Norm of Verma et al. (2003) ([what it does](../theory/bulk-rock.md#cipw-norm)): the
+analysis is recalculated to 100 wt% without volatiles, and the minerals are named by their IMA symbols.
+Measured FeO and Fe₂O₃ are used as they are; the iron of an analysis that gives only FeO (or only Fe₂O₃) is partitioned by
+the TAS field of the rock ([Middlemost, 1989](../theory/bulk-rock.md#references)):
 
 ```python
 rocks.bulk.cipw().head()
@@ -202,70 +217,84 @@ rocks.bulk.cipw().head()
 
 <!-- output -->
 ``` { .text .output }
-           Q      C      Or      Ab      An      Di  ...     Il     Ap     Fr     Py     Cc  \
-Sa-1  14.514  0.000  14.774  21.323  26.108   5.495  ...  1.197  0.379  0.000  0.000  0.409
-Sa-2   6.508  0.000  10.046  28.431  26.282  10.745  ...  1.349  0.403  0.000  0.094  0.091
-Sa-3   7.395  0.000  12.055  23.946  29.267   7.499  ...  1.425  0.497  0.105  0.094  0.205
-Sa-4   0.000  0.000   9.455  23.946  30.512  13.915  ...  1.577  0.450  0.000  0.000  0.205
-Sa-7  14.313  0.439   9.869  21.492  33.820   0.000  ...  1.805  0.876  0.000  0.225  0.296
+              Qz      Or      Ab      An  Lct    Nph  ...  Lrn    Mag  Hem    Ilm     Ap  Total
+Sample                                                ...
+BARK1      0.000   2.175  10.875  17.315  0.0  4.232  ...  0.0  4.017  0.0  6.933  1.469  100.0
+BARK2     35.369  29.669  25.914   3.641  0.0  0.000  ...  0.0  0.917  0.0  0.667  0.140  100.0
+HORNBLND   0.000   1.025  16.405  11.026  0.0  0.000  ...  0.0  3.610  0.0  2.093  0.000  100.0
+MC-14      5.666   1.964  16.449  31.902  0.0  0.000  ...  0.0  5.316  0.0  3.979  0.583  100.0
+MC-15      4.398   1.670  18.365  31.428  0.0  0.000  ...  0.0  4.259  0.0  3.700  0.585  100.0
 
-       Total
-Sa-1  99.651
-Sa-2  98.168
-Sa-3  98.490
-Sa-4  99.023
-Sa-7  99.161
-
-[5 rows x 15 columns]
+[5 rows x 23 columns]
 ```
 <!-- /output -->
 
+The norm adds up to the adjusted analysis. `details=True` appends the iron ratio that was used, the oxygen displaced by F, Cl and S,
+and the mass-balance `Closure`, which is zero up to rounding errors; with `group=True` the solid solutions are summed
+into `Cpx`, `Opx` and `Ol`:
+
 ```python
-rocks.bulk.cipwhb().head()
+rocks.bulk.cipw(details=True, group=True)[["Total", "Fe_ratio", "Closure"]].head()
 ```
 
 <!-- output -->
 ``` { .text .output }
-           Q      C     Or      Ab      An     Wo  ...     Fr     Py     Cc      Bi     Hbl  \
-Sa-1  23.045  0.000  1.602  21.323  26.108  2.770  ...  0.000  0.000  0.409  20.860   0.000
-Sa-2  12.630  0.000  0.000  28.431  26.282  4.001  ...  0.000  0.094  0.091  15.608   5.423
-Sa-3  14.999  0.000  0.000  23.946  29.267  3.015  ...  0.105  0.094  0.205  18.953   2.895
-Sa-4   3.207  0.000  0.000  23.946  30.512  1.832  ...  0.000  0.000  0.205  14.849  19.269
-Sa-7  20.705  0.439  0.000  21.492  33.820  0.000  ...  0.000  0.225  0.296  15.666   0.000
-
-       Total
-Sa-1  99.651
-Sa-2  98.168
-Sa-3  98.490
-Sa-4  99.023
-Sa-7  96.773
-
-[5 rows x 15 columns]
+          Total  Fe_ratio    Closure
+Sample
+BARK1     100.0     0.274  0.000e+00
+BARK2     100.0     0.333  0.000e+00
+HORNBLND  100.0     0.256 -2.842e-14
+MC-14     100.0     0.440  1.421e-14
+MC-15     100.0     0.402  0.000e+00
 ```
 <!-- /output -->
 
-The norm can be grouped and plotted like any other DataFrame, e.g. the mean
-normative quartz and feldspars per intrusion:
+The iron oxidation dominates the norm of an iron-rich rock. `fe_adjust` selects what is done: `"none"` takes the analysis
+as it is, `"lemaitre"` partitions the total iron by SiO₂ and the alkalis (`rock=` gives the volcanic or plutonic
+regression, here from the `Type` column), `"middlemost"` by TAS field and `"ratio"` with a fixed Fe₂O₃/FeO:
+
+```python
+pd.DataFrame(
+    {
+        fe: rocks.bulk.cipw(fe_adjust=fe, rock="Type", fe_ratio=0.3, group=True)["Mag"]
+        for fe in ["none", "lemaitre", "middlemost", "ratio"]
+    }
+).head()
+```
+
+<!-- output -->
+``` { .text .output }
+           none  lemaitre  middlemost  ratio
+Sample
+BARK1     4.017     4.871       2.420  4.320
+BARK2     0.917     1.720       1.233  0.845
+HORNBLND  3.610     4.556       2.942  4.097
+MC-14     5.316     5.798       2.863  3.986
+MC-15     4.259     5.061       2.446  3.407
+```
+<!-- /output -->
+
+CO₂ becomes calcite by default; `carbonate="natrite"` forms Na₂CO₃ first and `"free"` leaves CO₂ out of the minerals. The
+norm can be grouped like any other DataFrame, e.g. the mean normative quartz and feldspars per rock type:
 
 ```python
 norm = rocks.bulk.cipw()
-norm.groupby(rocks["Intrusion"])[["Q", "Or", "Ab", "An"]].mean()
+norm.groupby(rocks["Type"])[["Qz", "Or", "Ab", "An"]].mean()
 ```
 
 <!-- output -->
 ``` { .text .output }
-                Q      Or      Ab      An
-Intrusion
-Pozary     29.677  11.228  29.192  20.359
-Sazava      8.546  11.240  23.828  29.198
-basic       4.122   7.304  19.039  32.286
+              Qz      Or      Ab      An
+Type
+plutonic  14.304  12.961  25.738  16.102
+volcanic   6.028  12.530  25.620  19.145
 ```
 <!-- /output -->
 
 ## Classification diagrams
 
 The plot classes from [Mineral plots](mineral-plots.md) take whole-rock data too.
-Total alkalis versus silica, one group per intrusion:
+Total alkalis versus silica, one group per rock type:
 
 ```python
 tas = ScatterPlot(
@@ -274,7 +303,7 @@ tas = ScatterPlot(
     ylabel="Na$_2$O + K$_2$O (wt%)",
     title="Total alkalis vs silica",
 )
-for name, group in rocks.groupby("Intrusion"):
+for name, group in rocks.groupby("Type"):
     tas.add(group.oxides(), label=name)
 tas.show()
 ```
@@ -296,7 +325,7 @@ afm = TernaryPlot(
     right_label="M",
     title="AFM",
 )
-for name, group in rocks.groupby("Intrusion"):
+for name, group in rocks.groupby("Type"):
     afm.add(group.oxides(), label=name)
 afm.show()
 ```
@@ -429,11 +458,8 @@ ppconfig.reset()  # back to the defaults
 
 ## Mineral fractionation
 
-Fractionation removes a modelled mineral's composition from the bulk to get a
-depleted *effective bulk* for further modelling. Because the mineral is zoned,
-`fractionate()` first integrates a radial EPMA profile across a spherical grain
-(volume-weighted, so the outer shells dominate) to one equivalent composition,
-then removes a molar fraction of it from each bulk row. Here 3 mol% of garnet,
+Fractionation removes a zoned mineral (a radial EPMA profile, integrated over a spherical grain) from the bulk to get an
+*effective bulk* ([method](../theory/bulk-rock.md#mineral-fractionation)). Here 3 mol% of garnet,
 from the rim-core-rim profile `grt_profile`, is removed from the average bulk:
 
 ```python

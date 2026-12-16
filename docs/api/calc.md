@@ -45,4 +45,10 @@ valence splitting, and petrological calculations.
 
 ::: petropandas._calc.fractionate
 
-::: petropandas._calc.cipw_norm
+::: petropandas._cipw.cipw_norm
+
+::: petropandas._cipw.middlemost_fe_ratio
+
+::: petropandas._cipw.lemaitre_fe_ratio
+
+::: petropandas._cipw.partition_iron

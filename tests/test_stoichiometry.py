@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from petropandas import (
     Amp,
+    Ap,
     Bt,
     Chl,
     Cld,
@@ -306,7 +308,7 @@ class TestAnalyticalTotalRange:
         assert Chl.analytical_total_range == (85.0, 90.0)
 
     def test_amphibole_range(self):
-        assert Amp.analytical_total_range == (96.0, 99.0)
+        assert Amp.analytical_total_range == (96.0, 99.5)
 
     def test_spinel_range(self):
         assert Spl.analytical_total_range == (93.0, 100.5)
@@ -315,7 +317,29 @@ class TestAnalyticalTotalRange:
         assert Crd.analytical_total_range == (97.0, 99.0)
 
     def test_muscovite_range(self):
-        assert Ms.analytical_total_range == (94.0, 97.0)
+        assert Ms.analytical_total_range == (94.0, 98.0)
 
     def test_biotite_range(self):
-        assert Bt.analytical_total_range == (94.0, 97.0)
+        assert Bt.analytical_total_range == (94.0, 98.0)
+
+
+class TestHalogenTotal:
+    def _df(self):
+        return pd.DataFrame(
+            {"SiO2": [40.0], "Al2O3": [15.0], "MgO": [25.0], "K2O": [10.0], "F": [5.0]}
+        )
+
+    def test_halogen_mineral_total_is_corrected(self):
+        df = self._df()
+        assert Bt.formula(df).total.iloc[0] == pytest.approx(
+            90.0 + 5.0 - 0.4211 * 5.0, abs=1e-3
+        )
+
+    def test_other_mineral_total_is_oxide_sum(self):
+        assert Grt.formula(self._df()).total.iloc[0] == pytest.approx(90.0)
+
+    def test_fluorapatite_totals_100(self):
+        ap = pd.DataFrame({"CaO": [55.5], "P2O5": [42.2], "F": [3.77]})
+        total = Ap.formula(ap).total.iloc[0]
+        assert total == pytest.approx(100.0, abs=0.3)
+        assert Ap.check_stoichiometry(ap)["analytical_total"].iloc[0] == 1.0

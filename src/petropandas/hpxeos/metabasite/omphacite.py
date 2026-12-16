@@ -144,7 +144,7 @@ class Omphacite(Phase):
         {
             "name": "M2",
             "capacity": 1.0,
-            "priority": ["Ca{2+}", "Na{+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+            "priority": ["Ca{2+}", "Na{+}", "K{+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
         },
     ]
 

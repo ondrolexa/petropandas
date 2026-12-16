@@ -1,16 +1,12 @@
 # Basic usage
 
-petropandas adds **accessors** to `pandas.DataFrame`: everything is a method on
-`df.oxides`, `df.moles`, `df.cations`, `df.mineral` or `df.bulk`, so the usual pandas
-tools (reading files, filtering, grouping, plotting) keep working alongside.
+**You will learn** to load analyses, clean them, select rows, convert between wt%, moles and cations, split Fe³⁺/Fe²⁺
+and compute averages: the everyday operations the rest of the tutorials build on.
 
-| Accessor | Use it for |
-|----|----|
-| `df.oxides` | oxide wt% utilities: sorting, normalising, selecting, Fe³⁺/Fe²⁺ splitting |
-| `df.moles` | molar proportions |
-| `df.cations` | cations per formula unit on an oxygen or cation basis |
-| `df.mineral` | mineral formulas, site allocation, end-members, stoichiometry checks |
-| `df.bulk` | whole-rock tools: norms, thermodynamic software input, mass balance |
+!!! info "Background"
+    The accessors, the unit tracking and the column naming are explained in [Core concepts](../getting-started/concepts.md);
+    the Fe³⁺ methods in [Theory → Formula recalculation](../theory/formula-recalculation.md#3-ferric-iron).
+    Accessors at a glance: [Design → Accessors](../design/accessors.md).
 
 ## Loading data
 
@@ -155,12 +151,10 @@ g.cations(n_oxygens=12).head(3)
 
 <!-- output -->
 ``` { .text .output }
-   Si{4+}  Ti{4+}  Al{3+}  Cr{3+}  Fe{3+}  Fe{2+}  ...  Ca{2+}  Na{+}   K{+}  Zn{2+}    F   Cl
-0   2.983   0.003   2.035   0.001   0.011   2.224  ...   0.127  0.002  0.001     0.0  0.0  0.0
-1   3.004   0.002   2.006   0.001   0.010   2.257  ...   0.135  0.002  0.001     0.0  0.0  0.0
-2   2.982   0.003   2.019   0.001   0.011   2.245  ...   0.130  0.002  0.001     0.0  0.0  0.0
-
-[3 rows x 14 columns]
+   Si{4+}  Ti{4+}  Al{3+}  Cr{3+}  Fe{3+}  Fe{2+}  Mn{2+}  Mg{2+}  Ca{2+}  Na{+}   K{+}  Zn{2+}
+0   2.983   0.003   2.035   0.001   0.011   2.224   0.227   0.378   0.127  0.002  0.001     0.0
+1   3.004   0.002   2.006   0.001   0.010   2.257   0.213   0.356   0.135  0.002  0.001     0.0
+2   2.982   0.003   2.019   0.001   0.011   2.245   0.215   0.393   0.130  0.002  0.001     0.0
 ```
 <!-- /output -->
 
@@ -170,12 +164,10 @@ g.cations(n_cations=8).head(3)
 
 <!-- output -->
 ``` { .text .output }
-   Si{4+}  Ti{4+}  Al{3+}  Cr{3+}  Fe{3+}  Fe{2+}  ...  Ca{2+}  Na{+}   K{+}  Zn{2+}    F   Cl
-0   2.987   0.003   2.037   0.001   0.012   2.226  ...   0.127  0.002  0.001     0.0  0.0  0.0
-1   3.009   0.002   2.009   0.001   0.010   2.260  ...   0.135  0.002  0.001     0.0  0.0  0.0
-2   2.982   0.003   2.018   0.001   0.011   2.245  ...   0.130  0.002  0.001     0.0  0.0  0.0
-
-[3 rows x 14 columns]
+   Si{4+}  Ti{4+}  Al{3+}  Cr{3+}  Fe{3+}  Fe{2+}  Mn{2+}  Mg{2+}  Ca{2+}  Na{+}   K{+}  Zn{2+}
+0   2.987   0.003   2.037   0.001   0.012   2.226   0.227   0.378   0.127  0.002  0.001     0.0
+1   3.009   0.002   2.009   0.001   0.010   2.260   0.213   0.357   0.135  0.002  0.001     0.0
+2   2.982   0.003   2.018   0.001   0.011   2.245   0.215   0.393   0.130  0.002  0.001     0.0
 ```
 <!-- /output -->
 
@@ -212,8 +204,8 @@ g.cations(n_oxygens=12).oxides().round(2).head(3)
 ## Fe³⁺/Fe²⁺ and other oxide utilities
 
 `split_valence()` splits an element into its low- and high-charge oxides from
-stoichiometry, by the charge-balance method of Droop (1987) or the oxygen-excess
-method of Schumacher (1991). Arguments: element, method, oxygens, ideal cations.
+stoichiometry, by the method of Droop (1987) or Schumacher (1991)
+([theory](../theory/formula-recalculation.md#3-ferric-iron)). Arguments: element, method, oxygens, ideal cations.
 These analyses already report Fe₂O₃, so we first merge all iron into FeO with
 `reduce()` and then recalculate the split:
 
@@ -236,9 +228,9 @@ pd.concat(
       FeO  Fe2O3        FeO  Fe2O3
 0  33.241  0.000     33.241  0.000
 1  33.573  0.000     33.573  0.000
-2  33.358  0.222     33.358  0.222
+2  33.225  0.222     33.225  0.222
 3  33.778  0.000     33.778  0.000
-4  33.602  0.089     33.602  0.089
+4  33.549  0.089     33.549  0.089
 ```
 <!-- /output -->
 

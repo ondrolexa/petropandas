@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import re
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -339,6 +339,209 @@ def oxygen_moles(df: pd.DataFrame, units: str = "wt%") -> pd.DataFrame:
     moles = _get_moles(df, units)
     oxygens_per = pd.Series({c: _oxygens_per(c) for c in cols}, dtype=float)
     return moles.mul(oxygens_per)
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers for formulas and end-members
+# ---------------------------------------------------------------------------
+
+
+def ion(df: pd.DataFrame, name: str) -> pd.Series:
+    """Column *name* of an APFU frame, or zeros when the ion is absent."""
+    return df[name] if name in df.columns else pd.Series(0.0, index=df.index)
+
+
+def iron(df: pd.DataFrame, mode: str = "total") -> pd.Series:
+    """Iron of an APFU frame: ``"total"`` is Fe2+ plus Fe3+, ``"fe2"`` only Fe2+."""
+    if mode not in ("total", "fe2"):
+        msg = f"iron mode must be 'total' or 'fe2', not {mode!r}"
+        raise ValueError(msg)
+    fe2 = ion(df, "Fe{2+}")
+    return fe2 + ion(df, "Fe{3+}") if mode == "total" else fe2
+
+
+def normalize_end_members(
+    parts: dict[str, pd.Series], total: pd.Series, index: pd.Index
+) -> pd.DataFrame:
+    """End-member percentages ``part / total * 100`` (0 where the total is 0)."""
+    safe = total.replace(0, 1)
+    out = pd.DataFrame(index=index)
+    for name, part in parts.items():
+        out[name] = (part / safe * 100).where(total > 0, 0.0)
+    return out
+
+
+def fe3_merged(apfu: pd.DataFrame) -> pd.DataFrame:
+    """Copy of *apfu* with Fe3+ added to Fe2+ (all iron as one column ``Fe{2+}``)."""
+    out = apfu.copy()
+    if "Fe{3+}" in out.columns:
+        out["Fe{2+}"] = iron(out, "total")
+        out = out.drop(columns="Fe{3+}")
+    return out
+
+
+def fe3_charge_balance(apfu: pd.DataFrame, n_tetrahedral: float = 2.0) -> pd.Series:
+    """Fe3+ of a pyroxene by charge balance (Papike et al. 1974, as Putirka 2008 p. 96).
+
+    ``Fe3+ = Al(IV) + Na - Al(VI) - Cr - 2 Ti``, limited to 0 and the total iron;
+    ``Al(IV) = n_tetrahedral - Si`` (limited to Al).
+    """
+    si, al = ion(apfu, "Si{4+}"), ion(apfu, "Al{3+}")
+    al_iv = (n_tetrahedral - si).clip(lower=0.0).clip(upper=al)
+    al_vi = al - al_iv
+    est = (
+        al_iv
+        + ion(apfu, "Na{+}")
+        - al_vi
+        - ion(apfu, "Cr{3+}")
+        - 2.0 * ion(apfu, "Ti{4+}")
+    )
+    return est.clip(lower=0.0).clip(upper=iron(apfu, "total"))
+
+
+_R_CAL = 1.987  # cal/(K mol), Wood and Banno 1973 do not print R (assumption)
+
+
+def mg_on_m1_exchange(pool1, pool2, mg_total, t_k):
+    """Mg on M1 from the ideal two-site Fe-Mg exchange of Wood and Banno (1973, p. 114), ``dG = 7000 - 2.4 T`` cal.
+
+    With ``x`` Mg on M1, ``K = exp(-dG / R T)`` and the sites holding ``pool1`` and ``pool2`` of Mg + Fe2+ in total,
+    ``(1 - K) x^2 - (pool1 + Mg + K (pool2 - Mg)) x + pool1 Mg = 0``; the root between 0 and ``min(pool1, Mg)``
+    is returned.
+
+    Args:
+        pool1: Sites of M1 that Mg and Fe2+ share (formula units).
+        pool2: The same for M2.
+        mg_total: Mg on both sites (formula units).
+        t_k: Temperature in K.
+
+    Returns:
+        Mg on M1 in formula units.
+    """
+    k = np.exp(-(7000.0 - 2.4 * t_k) / (_R_CAL * t_k))
+    lin = pool1 + mg_total + k * (pool2 - mg_total)
+    disc = np.sqrt(lin**2 - 4.0 * (1.0 - k) * pool1 * mg_total)
+    return np.where(
+        np.abs(1.0 - k) < 1e-12,
+        pool1 * mg_total / lin,
+        (lin - disc) / (2.0 * (1.0 - k)),
+    )
+
+
+def holland_blundy_fe3(c: pd.DataFrame, f9: str = "printed") -> pd.DataFrame:
+    """Fe3+ of an amphibole by the bracketing scheme of Holland and Blundy (1994), Appendix B, p. 445.
+
+    *c* is the amphibole on 23 oxygens with all iron as FeO (cation sum ``S``). Ten constraints give
+    a factor ``f`` by which all cations are renormalised, ``Fe3+ = 46 (1 - f)``:
+
+    - upper bounds (group A, too little Fe3+ otherwise): ``f1 = 16/S``, ``f2 = 8/Si``,
+      ``f3 = 15/(S-Na-K)``, ``f4 = 2/Ca``, ``f5 = 1`` (all Fe2+); a value above 1 is set to 1;
+    - lower bounds (group B, too much Fe3+ otherwise): ``f6 = 8/(Si+Al)``, ``f7 = 15/(S-K)``,
+      ``f8 = 12.9/(S-Na-K-Ca)``, ``f9 = 36/(46 + Al + Si + Ti)``, ``f10 = 1 - Fe_total/46`` (all Fe3+).
+
+    ``f_A`` is the smallest of group A, ``f_B`` the largest of group B and ``f_av = (f_A + f_B)/2``
+    (the paper says only "an average value bracketed by f_A and f_B"; the arithmetic mean is assumed).
+    If ``f_B > f_A`` the analysis fails the stoichiometry criteria and ``f_av`` is NaN.
+
+    The printed ``f9`` has ``46 + Al + Si + Ti``; the algebra of its constraint (``Fe3+ <= 2 - Al(VI) - Ti``
+    after renormalisation) gives ``46 - Al - Si - Ti``. Both are offered, the printed one is the default.
+
+    Args:
+        c: Amphibole cations on 23 oxygens (ion-named columns).
+        f9: ``"printed"`` or ``"derived"`` form of ``f9``.
+
+    Returns:
+        DataFrame with ``f1 .. f10`` (before clipping), ``f_A``, ``f_B``, ``f_av``, ``Fe3``, ``Fe2``
+        (apfu on 23 O after renormalisation) and ``consistent``.
+
+    Raises:
+        ValueError: If ``f9`` is not recognised.
+    """
+    if f9 not in ("printed", "derived"):
+        msg = "f9 must be 'printed' or 'derived'"
+        raise ValueError(msg)
+
+    def col(name: str) -> np.ndarray:
+        return ion(c, name).to_numpy(dtype=float)
+
+    si, al, ti = col("Si{4+}"), col("Al{3+}"), col("Ti{4+}")
+    na, k, ca = col("Na{+}"), col("K{+}"), col("Ca{2+}")
+    fe = col("Fe{2+}") + col("Fe{3+}")
+    s = c.sum(axis=1).to_numpy(dtype=float)
+    sign = 1.0 if f9 == "printed" else -1.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f = {
+            1: 16.0 / s,
+            2: 8.0 / si,
+            3: 15.0 / (s - na - k),
+            4: 2.0 / ca,
+            5: np.ones(len(c)),
+            6: 8.0 / (si + al),
+            7: 15.0 / (s - k),
+            8: 12.9 / (s - na - k - ca),
+            9: 36.0 / (46.0 + sign * (al + si + ti)),
+            10: 1.0 - fe / 46.0,
+        }
+    upper = np.minimum.reduce([np.minimum(f[i], 1.0) for i in (1, 2, 3, 4, 5)])
+    lower = np.maximum.reduce([f[i] for i in (6, 7, 8, 9, 10)])
+    ok = lower <= upper
+    f_av = np.where(ok, 0.5 * (upper + lower), np.nan)
+    fe3 = 46.0 * (1.0 - f_av)
+    out = pd.DataFrame({f"f{i}": f[i] for i in range(1, 11)}, index=c.index)
+    out["f_A"], out["f_B"], out["f_av"] = upper, lower, f_av
+    out["Fe3"] = fe3
+    out["Fe2"] = f_av * fe - fe3
+    out["consistent"] = ok
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Elements — element mass from oxides and element columns
+# ---------------------------------------------------------------------------
+
+
+def oxide_to_element_factor(oxide: str) -> float:
+    """Mass of the cation element per unit mass of *oxide* (K2O -> 0.8301)."""
+    return _cations_per(oxide) * MW(_element_of(oxide)) / MW(oxide)
+
+
+def to_elements(
+    df: pd.DataFrame, *, is_element: Callable[[str], bool]
+) -> tuple[pd.DataFrame, dict[str, dict[str, str]]]:
+    """Element wt% of every oxide and element column of a wt% frame.
+
+    Oxides of one element are summed (FeO + Fe2O3 -> Fe). When an element is
+    also given as its own column, the oxide-derived value is kept and the
+    clash is reported.
+
+    Args:
+        df: DataFrame with formula columns in wt%.
+        is_element: Predicate for neutral single-element column names.
+
+    Returns:
+        ``(elements, dropped)``: the element wt% (columns in order of first
+        appearance) and ``{element: {"kept": oxide columns, "dropped": column}}``
+        for every clash.
+    """
+    parts: dict[str, pd.Series] = {}
+    sources: dict[str, list[str]] = {}
+    for col in _oxide_cols(df):
+        el = _element_of(col)
+        if not el:
+            continue
+        val = df[col] * oxide_to_element_factor(col)
+        parts[el] = parts[el] + val if el in parts else val
+        sources.setdefault(el, []).append(col)
+    dropped: dict[str, dict[str, str]] = {}
+    for col in _formula_cols(df):
+        if col in _oxide_cols(df) or not is_element(col):
+            continue
+        if col in parts:
+            dropped[col] = {"kept": ", ".join(sources[col]), "dropped": col}
+        else:
+            parts[col] = df[col].copy()
+    out = pd.DataFrame(parts, index=df.index)
+    return out, dropped
 
 
 # ---------------------------------------------------------------------------
@@ -1022,12 +1225,115 @@ def split_valence(
 
     result = apfu.copy()
     result = result.rename(columns={total_col: low_ion})
+    result[low_ion] = low
     result.insert(
         result.columns.get_loc(low_ion) + 1,
         high_ion,
         high,
     )
     return result
+
+
+def _positive_charge(apfu: pd.DataFrame) -> pd.Series:
+    """Total positive charge per formula unit carried by the ion columns of *apfu*."""
+    charge = pd.Series(0.0, index=apfu.index)
+    for col in apfu.columns:
+        info = _parse_ion(col)
+        if info is not None and info[1] > 0:
+            charge = charge + apfu[col] * info[1]
+    return charge
+
+
+def fe3_ratio_from_sum(
+    apfu: pd.DataFrame,
+    elements: tuple[str, ...],
+    target: float,
+    element: str = "Fe",
+) -> pd.Series:
+    """Fe3+/Fe(total) that makes a chosen cation sum equal *target*.
+
+    *apfu* holds the formula normalised on a fixed number of oxygens with all
+    iron as the low-charge ion. Raising the high-charge fraction *t* raises
+    the positive charge per formula unit by ``dq F t`` (F = APFU of the element, dq = charge difference), so every
+    cation is rescaled by ``k = Q / (Q + F t)`` to keep the oxygen basis. The
+    sum of *elements* equals *target* when ``k = target / sum``, hence
+    ``t = Q (sum / target - 1) / (dq F)`` (closed form, no root finding).
+
+    Args:
+        apfu: APFU DataFrame with ion-named columns, iron not yet split.
+        elements: Element symbols whose APFU enter the sum.
+        target: Value the sum must reach (e.g. 15 for the cations Si to Ca of an amphibole).
+        element: Element that is split (``"Fe"``).
+
+    Returns:
+        Series of the unclipped ratio. Values at or below 0 mean the sum is
+        already at or below *target* with all iron low-charge (the
+        constraint cannot be met); values above 1 mean even all iron
+        high-charge leaves the sum above *target*. NaN where the element is
+        absent.
+    """
+    if element not in VALENCE_PAIRS:
+        options = ", ".join(sorted(VALENCE_PAIRS))
+        msg = f"Unknown element {element!r} (supported: {options})"
+        raise ValueError(msg)
+    pair = VALENCE_PAIRS[element]
+    dq = pair["high_charge"] - pair["low_charge"]
+    total_col = _detect_col(apfu, element)
+    f_total = apfu[total_col]
+    cols = [
+        c
+        for c in apfu.columns
+        if (info := _parse_ion(c)) is not None and info[0] in elements
+    ]
+    s = apfu[cols].sum(axis=1)
+    q = _positive_charge(apfu)
+    return (q * (s / target - 1.0) / (dq * f_total.where(f_total > 0))).astype(float)
+
+
+def split_valence_by_ratio(
+    apfu: pd.DataFrame, ratio: pd.Series | float, element: str = "Fe"
+) -> pd.DataFrame:
+    """Split *element* into low- and high-charge ions at a given high-charge fraction.
+
+    The fraction is clipped to [0, 1]. All cation columns are rescaled by
+    ``k = Q / (Q + F t)`` so that the oxygen basis of *apfu* is kept.
+    Non-ion columns (F, Cl, ...) are left unchanged.
+
+    Args:
+        apfu: APFU DataFrame with ion-named columns, element not yet split.
+        ratio: High-charge fraction of the element, scalar or per row.
+        element: Element to split.
+
+    Returns:
+        DataFrame with the element column replaced by the low- and
+        high-charge ion columns.
+
+    Raises:
+        ValueError: If *element* is not supported.
+    """
+    if element not in VALENCE_PAIRS:
+        options = ", ".join(sorted(VALENCE_PAIRS))
+        msg = f"Unknown element {element!r} (supported: {options})"
+        raise ValueError(msg)
+    pair = VALENCE_PAIRS[element]
+    low_ion = _ion_name(element, pair["low_charge"])
+    high_ion = _ion_name(element, pair["high_charge"])
+    total_col = _detect_col(apfu, element)
+    t = pd.Series(ratio, index=apfu.index, dtype=float).clip(0.0, 1.0)
+    f_total = apfu[total_col]
+    q = _positive_charge(apfu)
+    dq = pair["high_charge"] - pair["low_charge"]
+    k = q / (q + dq * f_total * t)
+    out = apfu.copy()
+    for col in out.columns:
+        if _parse_ion(col) is not None:
+            out[col] = out[col] * k
+    low = out[total_col] * (1.0 - t)
+    high = out[total_col] * t
+    out = out.rename(columns={total_col: low_ion})
+    out[low_ion] = low
+    out.insert(out.columns.get_loc(low_ion) + 1, high_ion, high)
+    return out
 
 
 def oxidize_moles(df: pd.DataFrame, o_excess: float | pd.Series) -> pd.DataFrame:
@@ -1198,6 +1504,68 @@ def oxide_ratios(df: pd.DataFrame) -> pd.DataFrame:
         result["TiO2"] = tio2
 
     return result
+
+
+def oxygen_equivalent(df: pd.DataFrame) -> pd.Series:
+    """Oxygen equivalent of F and Cl (O ≡ F,Cl) in wt%.
+
+    Two monovalent halogens replace one divalent oxygen, so a total that
+    counts oxides and halogens at face value is too high by
+    ``F·M(O)/(2·M(F)) + Cl·M(O)/(2·M(Cl))`` (about 0.421 F + 0.226 Cl).
+
+    Args:
+        df: DataFrame in wt%; missing ``F``/``Cl`` columns count as zero.
+
+    Returns:
+        Series of the oxygen equivalent per row.
+    """
+    o = MW("O")
+    result = pd.Series(0.0, index=df.index)
+    for hal in ("F", "Cl"):
+        if hal in df.columns:
+            col = pd.to_numeric(df[hal], errors="coerce").fillna(0.0)
+            result = result + col * o / (2 * MW(hal))
+    return result
+
+
+_VOLATILES = ("LOI", "H2O", "H2O+", "H2O-", "CO2", "S", "F", "Cl")
+
+
+def anhydrous(df: pd.DataFrame, to: float = 100.0) -> pd.DataFrame:
+    """Drop LOI, H₂O, CO₂, S, F and Cl and renormalise the oxides to *to*.
+
+    Args:
+        df: DataFrame of oxide wt%.
+        to: Target row sum (default 100).
+
+    Returns:
+        Copy with the volatile columns removed and the rest summing to *to*.
+    """
+    work = df.drop(columns=[c for c in _VOLATILES if c in df.columns])
+    return normalize(work, to=to)
+
+
+def loi_corrected(df: pd.DataFrame) -> pd.Series:
+    """LOI corrected for the oxygen gained by FeO oxidising during ignition.
+
+    FeO → ½ Fe₂O₃ adds ``M(O)/(2·M(FeO))`` (≈ 0.111) of the FeO mass, so the
+    true volatile content is ``LOI + 0.111·FeO``. Use it only with a FeO
+    measured by titration, not with FeO recalculated from total iron.
+
+    Args:
+        df: DataFrame with ``LOI`` and ``FeO`` in wt%.
+
+    Returns:
+        Series of the corrected LOI.
+
+    Raises:
+        KeyError: If ``LOI`` or ``FeO`` is missing.
+    """
+    for col in ("LOI", "FeO"):
+        if col not in df.columns:
+            msg = f"loi_corrected needs a {col!r} column"
+            raise KeyError(msg)
+    return df["LOI"] + df["FeO"] * MW("O") / (2 * MW("FeO"))
 
 
 def apatite_correction(df: pd.DataFrame) -> pd.DataFrame:
@@ -1479,943 +1847,60 @@ def fractionate(
     return normalize(mass_eff, to=bulk_total)
 
 
-# ---------------------------------------------------------------------------
-# CIPW norm (GCDkit port)
-#
-# Port of GCDkit/inst/Norms/CIPW.r and CIPWhb.r.  Molecular weights use
-# petropandas's periodictable-based MW() rather than GCDkit's own atomic
-# weight table so the rest of the package stays consistent.
-# ---------------------------------------------------------------------------
-
-# Columns required by CIPW norm row functions.
-# fmt: off
-_CIPW_INPUTS: list[str] = [
-    "SiO2", "TiO2", "Al2O3", "Fe2O3", "FeO", "MnO", "MgO", "CaO",
-    "Na2O", "K2O", "H2O", "CO2", "P2O5", "F", "S",
-]
-# fmt: on
+#: the eight cations of the melt calculator and the oxides they come from (cations per oxide)
+MELT_CATIONS = {
+    "Si{4+}": (("SiO2", 1),),
+    "Ti{4+}": (("TiO2", 1),),
+    "Al{3+}": (("Al2O3", 2),),
+    "Fe{2+}": (("FeO", 1), ("Fe2O3", 2)),
+    "Mg{2+}": (("MgO", 1),),
+    "Ca{2+}": (("CaO", 1),),
+    "Na{+}": (("Na2O", 2),),
+    "K{+}": (("K2O", 2),),
+}
 
 
-def _norm_oxide_moles(df: pd.DataFrame) -> pd.DataFrame:
-    """Convert bulk wt% to molar proportions for the CIPW mole table."""
-    moles = to_moles(df)
-    for col in _CIPW_INPUTS:
-        if col not in moles.columns:
-            moles[col] = 0.0
-    return moles
+def melt_components(oxides: pd.DataFrame) -> pd.DataFrame:
+    """Cation fractions and the cation ratio ``M`` of melts from oxide analyses (wt%).
 
-
-# -- CIPW result column names ------------------------------------------------
-# The same names are used as internal computation keys and output columns.
-
-# fmt: off
-CIPW_RESULT_NAMES: list[str] = [
-    "Q", "C", "Or", "Ab", "An", "Lc", "Ne", "Kp", "Nc", "Ac", "Ns", "Ks",
-    "Di", "MgDi", "FeDi", "Wo", "Hy", "En", "Fs", "Ol", "Fo", "Fa", "Dcs",
-    "Mt", "Il", "Hm", "Tn", "Pf", "Ru", "Ap", "Fr", "Py", "Cc", "Sp",
-    "MgSp", "FeSp", "Total",
-]
-# fmt: on
-
-# fmt: off
-CIPWHB_RESULT_NAMES: list[str] = [
-    "Q", "C", "Or", "Ab", "An", "Lc", "Ne", "Kp", "Nc", "Ac", "Ns", "Ks",
-    "Di", "MgDi", "FeDi", "Wo", "Hy", "En", "Fs", "Ol", "Fo", "Fa", "Dcs",
-    "Mt", "Il", "Hm", "Tn", "Pf", "Ru", "Ap", "Fr", "Py", "Cc", "Sp",
-    "MgSp", "FeSp", "Bi", "MgBi", "FeBi", "Hbl", "Act", "MgAct", "FeAct",
-    "Ed", "MgEd", "FeEd", "Ri", "Total",
-]
-# fmt: on
-
-# -- Normative-mineral molecular weights (derived from petropandas MW()) -----
-# Composed from oxide MWs so the entire norm stays consistent with
-# petropandas's periodictable-based atomic weights.
-
-_NORM_MW: dict[str, float] = {}
-
-# CIPW minerals
-_NORM_MW["Q"] = MW("SiO2")
-_NORM_MW["C"] = MW("Al2O3")
-_NORM_MW["Or"] = MW("K2O") + MW("Al2O3") + 6 * MW("SiO2")
-_NORM_MW["Ab"] = MW("Na2O") + MW("Al2O3") + 6 * MW("SiO2")
-_NORM_MW["An"] = MW("CaO") + MW("Al2O3") + 2 * MW("SiO2")
-_NORM_MW["Lc"] = MW("K2O") + MW("Al2O3") + 4 * MW("SiO2")
-_NORM_MW["Ne"] = MW("Na2O") + MW("Al2O3") + 4 * MW("SiO2")
-_NORM_MW["Kp"] = MW("K2O") + MW("Al2O3") + 2 * MW("SiO2")
-_NORM_MW["Nc"] = MW("Na2O") + MW("CO2")
-_NORM_MW["Ac"] = MW("Na2O") + MW("Fe2O3") + 4 * MW("SiO2")
-_NORM_MW["Ns"] = MW("Na2O") + MW("SiO2")
-_NORM_MW["Ks"] = MW("K2O") + MW("SiO2")
-# Di, Hy, Ol are composites — weight = 1 (placeholder), actual w from sub-parts
-_NORM_MW["Di"] = 1
-_NORM_MW["MgDi"] = MW("CaO") + MW("MgO") + 2 * MW("SiO2")
-_NORM_MW["FeDi"] = MW("CaO") + MW("FeO") + 2 * MW("SiO2")
-_NORM_MW["Wo"] = MW("CaO") + MW("SiO2")
-_NORM_MW["Hy"] = 1
-_NORM_MW["En"] = MW("MgO") + MW("SiO2")
-_NORM_MW["Fs"] = MW("FeO") + MW("SiO2")
-_NORM_MW["Ol"] = 1
-_NORM_MW["Fo"] = 2 * MW("MgO") + MW("SiO2")
-_NORM_MW["Fa"] = 2 * MW("FeO") + MW("SiO2")
-_NORM_MW["Dcs"] = MW("CaO") + 2 * MW("SiO2")
-_NORM_MW["Mt"] = MW("FeO") + MW("Fe2O3")
-_NORM_MW["Il"] = MW("FeO") + MW("TiO2")
-_NORM_MW["Hm"] = MW("Fe2O3")
-_NORM_MW["Tn"] = MW("CaO") + MW("TiO2") + MW("SiO2")
-_NORM_MW["Pf"] = MW("TiO2")
-_NORM_MW["Ru"] = MW("TiO2")
-_NORM_MW["Ap"] = 2 / 3 * MW("Ca5(PO4)3F")
-_NORM_MW["Fr"] = MW("CaF2")
-_NORM_MW["Py"] = MW("FeS2")
-_NORM_MW["Cc"] = MW("CaO") + MW("CO2")
-# Sp is composite
-_NORM_MW["Sp"] = 1
-_NORM_MW["MgSp"] = MW("MgO") + MW("Al2O3")
-_NORM_MW["FeSp"] = MW("FeO") + MW("Al2O3")
-
-# CIPWhb-only minerals
-_NORM_MW["Bi"] = 1
-_NORM_MW["MgBi"] = MW("K2O") + 6 * MW("MgO") + MW("Al2O3") + 6 * MW("SiO2")
-_NORM_MW["FeBi"] = MW("K2O") + 6 * MW("FeO") + MW("Al2O3") + 6 * MW("SiO2")
-_NORM_MW["Hbl"] = 1
-_NORM_MW["Act"] = 1
-_NORM_MW["MgAct"] = 2 * MW("CaO") + 5 * MW("MgO") + 8 * MW("SiO2")
-_NORM_MW["FeAct"] = 2 * MW("CaO") + 5 * MW("FeO") + 8 * MW("SiO2")
-_NORM_MW["Ed"] = 1
-_NORM_MW["MgEd"] = (
-    4 * MW("CaO") + 10 * MW("MgO") + MW("Na2O") + MW("Al2O3") + 14 * MW("SiO2")
-)
-_NORM_MW["FeEd"] = (
-    4 * MW("CaO") + 10 * MW("FeO") + MW("Na2O") + MW("Al2O3") + 14 * MW("SiO2")
-)
-_NORM_MW["Ri"] = MW("Na2O") + MW("Fe2O3") + 3 * MW("FeO") + 8 * MW("SiO2")
-
-
-# -- CIPW norm row -----------------------------------------------------------
-
-
-def _cipw_final(y: dict[str, float], normsum: bool) -> dict[str, float]:
-    """Finalize CIPW: compute sub-mineral splits, convert to wt%, normalize."""
-    y["En"] = y["mgr"] * y["Hy"]
-    y["Fs"] = y["fer"] * y["Hy"]
-    y["Fo"] = y["mgr"] * y["Ol"]
-    y["Fa"] = y["fer"] * y["Ol"]
-    y["MgDi"] = y["mgr"] * y["Di"]
-    y["FeDi"] = y["fer"] * y["Di"]
-
-    cipw_keys = CIPW_RESULT_NAMES[:-1]
-    w = {name: y[name] * _NORM_MW[name] for name in cipw_keys}
-    w["Di"] = w["MgDi"] + w["FeDi"]
-    w["Hy"] = w["En"] + w["Fs"]
-    w["Ol"] = w["Fo"] + w["Fa"]
-    w["Sp"] = w["MgSp"] + w["FeSp"]
-
-    excluded = {"MgDi", "FeDi", "En", "Fs", "Fo", "Fa", "MgSp", "FeSp"}
-    total = sum(v for k, v in w.items() if k not in excluded)
-
-    if normsum:
-        w = {k: v * 100 / total for k, v in w.items()}
-        total = sum(v for k, v in w.items() if k not in excluded)
-
-    result = dict(w)
-    result["Total"] = total
-    return result
-
-
-def _cipw_common_allocations(
-    ox: dict[str, float], result_names: list[str], cancrinite: bool
-) -> tuple[dict[str, float], dict[str, float]]:
-    """Run the CIPW allocation steps shared by the standard and hb norms.
-
-    Both `CIPW.r` and `CIPWhb.r` assign apatite, fluorite, pyrite,
-    (optional) cancrinite, calcite, ilmenite, orthoclase, and albite
-    identically before diverging into their distinct mafic-mineral
-    cascades — this covers that shared prefix.
+    The molar fractions of Si, Ti, Al, Fe (FeO and Fe₂O₃ together), Mg, Ca, Na and K are
+    renormalised to a sum of one, the basis of Watson and Harrison (1983) and Boehnke et
+    al. (2013). Other oxides (P₂O₅, MnO, H₂O) are not part of the sum. A missing oxide counts as zero.
 
     Args:
-        ox: One row of molar oxide proportions (see `_cipw_norm_row`).
-        result_names: `CIPW_RESULT_NAMES` or `CIPWHB_RESULT_NAMES`, used to
-            pre-populate the result dict with the variant's own keys.
-        cancrinite: If True, form cancrinite (Nc) from Na2O + CO2.
+        oxides: Melt, glass or whole-rock analyses, oxide columns in wt%.
 
     Returns:
-        Tuple of the partially-filled `y` result dict and a `remaining`
-        dict of the oxide moles (`si`, `ti`, `al`, `fe3`, `fe2`, `mg`,
-        `ca`, `na`) still needed by the caller's divergent continuation.
+        DataFrame with the eight cation fractions (``Si{4+}``, ..., ``K{+}``), ``M`` =
+        (Na + K + 2 Ca)/(Al Si) and ``Mg#`` = Mg/(Mg + Fe) as a fraction.
+        Rows of the eight oxides summing to less than 70 or more than 102 wt% are
+        reported by a ``UserWarning`` (percent given as fractions, or an analysis of a mineral).
     """
-    si = ox["SiO2"]
-    ti = ox["TiO2"]
-    al = ox["Al2O3"]
-    fe3 = ox["Fe2O3"]
-    fe2 = ox["FeO"]
-    mn = ox["MnO"]
-    mg = ox["MgO"]
-    ca = ox["CaO"]
-    na = ox["Na2O"]
-    k = ox["K2O"]
-    co2 = ox["CO2"]
-    p = ox["P2O5"]
-    fl = ox["F"]
-    s = ox["S"]
-    fe2 = fe2 + mn
-
-    y = dict.fromkeys(result_names + ["mgr", "fer", "femg"], 0.0)
-
-    if ca >= 10 / 3 * p:
-        y["Ap"] = p
-        ca = ca - y["Ap"] * 10 / 3
-    else:
-        y["Ap"] = 3 / 10 * ca
-        p = p - y["Ap"]
-        ca = 0
-
-    if fl >= 2 / 3 * y["Ap"] and not math.isnan(fl):
-        fl = fl - 2 / 3 * y["Ap"]
-    else:
-        fl = 0
-
-    if ca >= 0.5 * fl:
-        y["Fr"] = 0.5 * fl
-        ca = ca - y["Fr"]
-    else:
-        y["Fr"] = ca
-        fl = fl - 2 * y["Fr"]
-        ca = 0
-
-    if not math.isnan(s):
-        if fe2 >= 0.5 * s:
-            y["Py"] = 0.5 * s
-            fe2 = fe2 - y["Py"]
-        else:
-            y["Py"] = fe2
-            s = s - 2 * y["Py"]
-            fe2 = 0
-
-    if cancrinite:
-        y["Nc"] = co2
-        na = na - y["Nc"]
-
-    if not math.isnan(co2):
-        if ca >= co2:
-            y["Cc"] = co2
-            ca = ca - y["Cc"]
-            co2 = 0
-        else:
-            y["Cc"] = ca
-            co2 = co2 - y["Cc"]
-            ca = 0
-
-    if fe2 >= ti:
-        y["Il"] = ti
-        fe2 = fe2 - y["Il"]
-        ti = 0
-    else:
-        y["Il"] = fe2
-        ti = ti - y["Il"]
-        fe2 = 0
-
-    if al >= k:
-        y["Or"] = k
-        al = al - y["Or"]
-        si = si - 6 * y["Or"]
-        k = 0
-    else:
-        y["Or"] = al
-        k = k - y["Or"]
-        si = si - 6 * y["Or"]
-        al = 0
-        y["Ks"] = k
-        si = si - y["Ks"]
-        k = 0
-
-    if al >= na:
-        y["Ab"] = na
-        al = al - y["Ab"]
-        si = si - 6 * y["Ab"]
-        na = 0
-    else:
-        y["Ab"] = al
-        na = na - y["Ab"]
-        si = si - 6 * y["Ab"]
-        al = 0
-
-    remaining = {
-        "si": si, "ti": ti, "al": al, "fe3": fe3,
-        "fe2": fe2, "mg": mg, "ca": ca, "na": na,
-    }  # fmt: skip
-    return y, remaining
-
-
-def _cipw_norm_row(
-    ox: dict[str, float],
-    normsum: bool,
-    cancrinite: bool,
-    spinel: bool,
-) -> dict[str, float]:
-    """Compute one row of the standard CIPW norm from molar proportions."""
-    y, r = _cipw_common_allocations(ox, CIPW_RESULT_NAMES, cancrinite)
-    si, ti, al = r["si"], r["ti"], r["al"]
-    fe3, fe2, mg, ca, na = r["fe3"], r["fe2"], r["mg"], r["ca"], r["na"]
-
-    if na >= fe3:
-        y["Ac"] = fe3
-        na = na - y["Ac"]
-        fe3 = 0
-        y["Ns"] = na
-        si = si - 4 * y["Ac"] - y["Ns"]
-    else:
-        y["Ac"] = na
-        fe3 = fe3 - y["Ac"]
-        na = 0
-        si = si - 4 * y["Ac"]
-
-    if al >= ca:
-        y["An"] = ca
-        al = al - y["An"]
-        ca = 0
-        si = si - 2 * y["An"]
-        y["C"] = al
-        al = 0
-    else:
-        y["An"] = al
-        ca = ca - y["An"]
-        si = si - 2 * y["An"]
-        al = 0
-
-    if ca >= ti:
-        y["Tn"] = ti
-        ca = ca - y["Tn"]
-        si = si - y["Tn"]
-        ti = 0
-    else:
-        y["Tn"] = ca
-        ti = ti - y["Tn"]
-        ca = 0
-        y["Ru"] = ti
-        si = si - y["Tn"]
-        ti = 0
-
-    if fe3 >= fe2:
-        y["Mt"] = fe2
-        fe3 = fe3 - y["Mt"]
-        fe2 = 0
-        y["Hm"] = fe3
-        fe3 = 0
-    else:
-        y["Mt"] = fe3
-        fe2 = fe2 - y["Mt"]
-        fe3 = 0
-
-    y["fer"] = fe2 / (fe2 + mg)
-    y["mgr"] = mg / (fe2 + mg)
-    y["femg"] = fe2 + mg
-
-    if spinel and si < 45 and y["femg"] <= y["C"]:
-        y["MgSp"] = y["mgr"] * y["femg"]
-        y["FeSp"] = y["fer"] * y["femg"]
-        y["C"] = y["C"] - y["MgSp"] - y["FeSp"]
-
-        y["MgSp"] = y["mgr"] * y["C"]
-        y["FeSp"] = y["fer"] * y["C"]
-        y["C"] = 0
-        y["femg"] = y["femg"] - y["MgSp"] - y["FeSp"]
-
-    if ca >= y["femg"]:
-        y["Di"] = y["femg"]
-        ca = ca - y["femg"]
-        y["Wo"] = ca
-        si = si - 2 * y["Di"] - y["Wo"]
-        ca = 0
-    else:
-        y["Di"] = ca
-        y["femg"] = y["femg"] - ca
-        y["Hy"] = y["femg"]
-        si = si - 2 * y["Di"] - y["Hy"]
-
-    if si >= 0:
-        y["Q"] = si
-        return _cipw_final(y, normsum)
-    else:
-        y["Q"] = 0
-        d = abs(si)
-
-    if d <= y["Hy"] / 2:
-        y["Ol"] = d
-        y["Hy"] = y["Hy"] - 2 * d
-        return _cipw_final(y, normsum)
-    else:
-        y["Ol"] = y["Hy"] / 2
-        d = d - y["Hy"] / 2
-        y["Hy"] = 0
-
-    if d <= y["Tn"]:
-        y["Tn"] = y["Tn"] - d
-        y["Pf"] = d
-        return _cipw_final(y, normsum)
-    else:
-        y["Pf"] = y["Tn"]
-        d = d - y["Tn"]
-        y["Tn"] = 0
-
-    if d <= 4 * y["Ab"]:
-        y["Ne"] = d / 4
-        y["Ab"] = y["Ab"] - d / 4
-        return _cipw_final(y, normsum)
-    else:
-        y["Ne"] = y["Ab"]
-        d = d - 4 * y["Ab"]
-        y["Ab"] = 0
-
-    if d <= 2 * y["Or"]:
-        y["Lc"] = d / 2
-        y["Or"] = y["Or"] - d / 2
-        return _cipw_final(y, normsum)
-    else:
-        y["Lc"] = y["Or"]
-        d = d - 2 * y["Or"]
-        y["Or"] = 0
-
-    if d < y["Wo"] / 2:
-        y["Dcs"] = d
-        y["Wo"] = y["Wo"] - 2 * d
-        return _cipw_final(y, normsum)
-    else:
-        y["Dcs"] = y["Wo"] / 2
-        d = d - y["Wo"] / 2
-        y["Wo"] = 0
-
-    if d <= y["Di"]:
-        y["Dcs"] = y["Dcs"] + d / 2
-        y["Ol"] = y["Ol"] + d / 2
-        y["Di"] = y["Di"] - d
-        d = 0
-        y["Kp"] = 0
-        return _cipw_final(y, normsum)
-    else:
-        y["Dcs"] = y["Dcs"] + y["Di"] / 2
-        y["Ol"] = y["Ol"] + y["Di"] / 2
-        d = d - y["Di"]
-        y["Di"] = 0
-
-    y["Kp"] = d / 2
-    y["Lc"] = y["Lc"] - d / 2
-    return _cipw_final(y, normsum)
-
-
-# -- CIPWhb norm row ---------------------------------------------------------
-
-
-def _cipwhb_final(y: dict[str, float], normsum: bool) -> dict[str, float]:
-    """Finalize CIPWhb: compute sub-mineral splits, convert to wt%, normalize.
-
-    The sub-mineral decomposition (En/Fs/Fo/Fa/MgDi/FeDi) is always zero
-    here because CIPWhb tracks mafics through Act/Ed/Bi, but we compute
-    them anyway for structural fidelity to GCDkit's CIPWhb.r.
-    """
-    y["En"] = y["mgr"] * y["Hy"]
-    y["Fs"] = y["fer"] * y["Hy"]
-    y["Fo"] = y["mgr"] * y["Ol"]
-    y["Fa"] = y["fer"] * y["Ol"]
-    y["MgDi"] = y["mgr"] * y["Di"]
-    y["FeDi"] = y["fer"] * y["Di"]
-
-    cipwhb_keys = CIPWHB_RESULT_NAMES[:-1]
-    w = {name: y[name] * _NORM_MW[name] for name in cipwhb_keys}
-    w["Di"] = w["MgDi"] + w["FeDi"]
-    w["Hy"] = w["En"] + w["Fs"]
-    w["Ol"] = w["Fo"] + w["Fa"]
-    w["Sp"] = w["MgSp"] + w["FeSp"]
-    w["Bi"] = w["MgBi"] + w["FeBi"]
-    w["Act"] = w["MgAct"] + w["FeAct"]
-    w["Ed"] = w["MgEd"] + w["FeEd"]
-    w["Hbl"] = w["Act"] + w["Ed"] + w["Ri"]
-
-    excluded = {"Di", "Hy", "Ol", "Sp", "Bi", "Hbl", "Act", "Ed"}
-    total = sum(v for k, v in w.items() if k not in excluded)
-
-    if normsum:
-        w = {k: v * 100 / total for k, v in w.items()}
-        total = sum(v for k, v in w.items() if k not in excluded)
-
-    result = dict(w)
-    result["Total"] = total
-    return result
-
-
-def _cipwhb_norm_row(
-    ox: dict[str, float],
-    normsum: bool,
-    cancrinite: bool,
-    spinel: bool,
-) -> dict[str, float]:
-    """Compute one row of the CIPWhb norm from molar proportions."""
-    y, r = _cipw_common_allocations(ox, CIPWHB_RESULT_NAMES, cancrinite)
-    si, al = r["si"], r["al"]
-    fe3, fe2, mg, ca, na = r["fe3"], r["fe2"], r["mg"], r["ca"], r["na"]
-
-    # Ribeckite: Na-Fe3+-Fe2+ NaFe{3+}Si2O6 vs Na(Fe2+3)Si8O22(OH)2
-    if fe3 <= fe2 / 3:
-        if na <= fe3:
-            y["Ri"] = na
-            fe3 = fe3 - y["Ri"]
-            fe2 = fe2 - 3 * y["Ri"]
-            si = si - 8 * y["Ri"]
-            na = 0
-        else:
-            y["Ri"] = fe3
-            na = na - y["Ri"]
-            fe2 = fe2 - 3 * y["Ri"]
-            si = si - 8 * y["Ri"]
-            fe3 = 0
-    else:
-        if na <= fe2 / 3:
-            y["Ri"] = na
-            fe3 = fe3 - y["Ri"]
-            fe2 = fe2 - 3 * y["Ri"]
-            si = si - 8 * y["Ri"]
-            na = 0
-        else:
-            y["Ri"] = fe2 / 3
-            na = na - y["Ri"]
-            fe3 = fe3 - y["Ri"]
-            si = si - 8 * y["Ri"]
-            fe2 = 0
-
-    y["Ns"] = na
-    si = si - y["Ns"]
-
-    if fe3 >= fe2:
-        y["Mt"] = fe2
-        fe3 = fe3 - y["Mt"]
-        fe2 = 0
-        y["Hm"] = fe3
-        fe3 = 0
-    else:
-        y["Mt"] = fe3
-        fe2 = fe2 - y["Mt"]
-        fe3 = 0
-
-    y["fer"] = fe2 / (fe2 + mg)
-    y["mgr"] = mg / (fe2 + mg)
-    y["femg"] = fe2 + mg
-
-    if spinel and si < 45 and y["femg"] <= y["C"]:
-        y["MgSp"] = y["mgr"] * y["femg"]
-        y["FeSp"] = y["fer"] * y["femg"]
-        y["C"] = y["C"] - y["MgSp"] - y["FeSp"]
-
-        y["MgSp"] = y["mgr"] * y["C"]
-        y["FeSp"] = y["fer"] * y["C"]
-        y["C"] = 0
-        y["femg"] = y["femg"] - y["MgSp"] - y["FeSp"]
-
-    if al >= ca:
-        y["An"] = ca
-        al = al - y["An"]
-        ca = 0
-        si = si - 2 * y["An"]
-        y["C"] = al
-        al = 0
-    else:
-        y["An"] = al
-        ca = ca - y["An"]
-        si = si - 2 * y["An"]
-        al = 0
-
-    # Biotite: K(Mg,Fe)3(AlSi3)O10(OH)2
-    if y["femg"] <= 6 * y["Or"]:
-        y["MgBi"] = 1 / 6 * y["mgr"] * y["femg"]
-        y["FeBi"] = 1 / 6 * y["fer"] * y["femg"]
-        y["Or"] = y["Or"] - y["MgBi"] - y["FeBi"]
-        y["femg"] = 0
-    else:
-        y["MgBi"] = y["mgr"] * y["Or"]
-        y["FeBi"] = y["fer"] * y["Or"]
-        y["femg"] = y["femg"] - 6 * (y["FeBi"] + y["MgBi"])
-        y["Or"] = 0
-
-    # Actinolite: Ca2(Mg,Fe)5Si8O22(OH)2
-    if y["femg"] <= 5 / 2 * ca:
-        y["MgAct"] = 1 / 5 * y["mgr"] * y["femg"]
-        y["FeAct"] = 1 / 5 * y["fer"] * y["femg"]
-        ca = ca - 2 * (y["MgAct"] + y["FeAct"])
-        y["femg"] = 0
-        y["Wo"] = ca
-        si = si - 8 * (y["FeAct"] + y["MgAct"]) - y["Wo"]
-        ca = 0
-    else:
-        y["MgAct"] = 0.5 * y["mgr"] * ca
-        y["FeAct"] = 0.5 * y["fer"] * ca
-        y["femg"] = y["femg"] - 5 * (y["FeAct"] + y["MgAct"])
-        ca = 0
-        y["En"] = y["mgr"] * y["femg"]
-        y["Fs"] = y["fer"] * y["femg"]
-        si = si - 8 * (y["MgAct"] + y["FeAct"]) - y["En"] - y["Fs"]
-
-    if si >= 0:
-        y["Q"] = si
-        return _cipwhb_final(y, normsum)
-    else:
-        y["Q"] = 0
-        d = abs(si)
-
-    # NOTE: upstream R source reads `if (ab >= d / 8)` — bare `ab` is a
-    # typo; fixed to y["Ab"] here.
-    if y["MgAct"] + y["FeAct"] >= 2 * y["Ab"]:
-        if y["Ab"] >= d / 8:
-            y["MgEd"] = y["mgr"] * d / 8
-            y["FeEd"] = y["fer"] * d / 8
-            y["MgAct"] = y["MgAct"] - 2 * y["MgEd"]
-            y["FeAct"] = y["FeAct"] - 2 * y["FeEd"]
-            y["Ab"] = y["Ab"] - (y["MgEd"] + y["FeEd"])
-            return _cipwhb_final(y, normsum)
-        else:
-            y["MgEd"] = y["mgr"] * y["Ab"]
-            y["FeEd"] = y["fer"] * y["Ab"]
-            y["MgAct"] = y["MgAct"] - 2 * y["MgEd"]
-            y["FeAct"] = y["FeAct"] - 2 * y["FeEd"]
-            d = d - 8 * (y["MgEd"] + y["FeEd"])
-            y["Ab"] = 0
-    else:
-        if y["MgAct"] + y["FeAct"] >= d / 4:
-            y["MgEd"] = y["mgr"] * d / 8
-            y["FeEd"] = y["fer"] * d / 8
-            y["MgAct"] = y["MgAct"] - 2 * y["MgEd"]
-            y["FeAct"] = y["FeAct"] - 2 * y["FeEd"]
-            y["Ab"] = y["Ab"] - (y["MgEd"] + y["FeEd"])
-            return _cipwhb_final(y, normsum)
-        else:
-            y["MgEd"] = 0.5 * y["MgAct"]
-            y["FeEd"] = 0.5 * y["FeAct"]
-            y["Ab"] = y["Ab"] - (y["MgEd"] + y["FeEd"])
-            d = d - 8 * (y["MgEd"] + y["FeEd"])
-            y["MgAct"] = 0
-            y["FeAct"] = 0
-
-    if d <= 0.5 * (y["En"] + y["Fs"]):
-        y["Fo"] = y["mgr"] * d
-        y["Fa"] = y["fer"] * d
-        y["En"] = y["En"] - 2 * y["Fo"]
-        y["Fs"] = y["Fs"] - 2 * y["Fa"]
-        return _cipwhb_final(y, normsum)
-    else:
-        y["Fo"] = 0.5 * y["En"]
-        y["Fa"] = 0.5 * y["Fs"]
-        d = d - 0.5 * (y["En"] + y["Fs"])
-        y["En"] = 0
-        y["Fs"] = 0
-
-    if y["Fo"] + y["Fa"] <= 0.5 * y["C"]:
-        if (y["Fo"] + y["Fa"]) >= d:
-            y["MgSp"] = y["MgSp"] + 2 * y["mgr"] * d
-            y["FeSp"] = y["FeSp"] + 2 * y["fer"] * d
-            y["C"] = y["C"] - 2 * d
-            y["Fo"] = y["Fo"] - y["mgr"] * d
-            y["Fa"] = y["Fa"] - y["fer"] * d
-            return _cipwhb_final(y, normsum)
-        else:
-            y["MgSp"] = y["MgSp"] + 2 * y["Fo"]
-            y["FeSp"] = y["FeSp"] + 2 * y["Fa"]
-            y["C"] = y["C"] - 2 * (y["Fo"] + y["Fa"])
-            d = d - (y["Fo"] + y["Fa"])
-            y["Fo"] = 0
-            y["Fa"] = 0
-    else:
-        if y["C"] >= 2 * d:
-            y["MgSp"] = y["MgSp"] + 2 * y["mgr"] * d
-            y["FeSp"] = y["FeSp"] + 2 * y["fer"] * d
-            y["C"] = y["C"] - 2 * d
-            y["Fo"] = y["Fo"] - y["mgr"] * d
-            y["Fa"] = y["Fa"] - y["fer"] * d
-            return _cipwhb_final(y, normsum)
-        else:
-            y["MgSp"] = y["MgSp"] + 2 * y["mgr"] * y["C"]
-            y["FeSp"] = y["FeSp"] + 2 * y["fer"] * y["C"]
-            d = d - 0.5 * y["C"]
-            y["Fo"] = y["Fo"] - 0.5 * y["mgr"] * y["C"]
-            y["Fa"] = y["Fa"] - 0.5 * y["fer"] * y["C"]
-            y["C"] = 0
-
-    if d <= 4 * y["Ab"]:
-        y["Ne"] = d / 4
-        y["Ab"] = y["Ab"] - d / 4
-        return _cipwhb_final(y, normsum)
-    else:
-        y["Ne"] = y["Ab"]
-        d = d - 4 * y["Ab"]
-        y["Ab"] = 0
-
-    return _cipwhb_final(y, normsum)
-
-
-# -- Shared runner -----------------------------------------------------------
-
-_CIPW_DROP_COLUMNS = ["En", "Fs", "Fo", "Fa", "MgDi", "FeDi"]
-_CIPWHB_DROP_COLUMNS = _CIPW_DROP_COLUMNS + [
-    "MgBi",
-    "FeBi",
-    "Act",
-    "FeAct",
-    "MgAct",
-    "Ed",
-    "FeEd",
-    "MgEd",
-]
-
-
-def _run_cipw_norm(
-    df: pd.DataFrame,
-    row_fn,
-    result_names: list[str],
-    *,
-    normsum: bool,
-    cancrinite: bool,
-    spinel: bool,
-    complete_results: bool,
-    drop_columns: list[str],
-) -> pd.DataFrame:
-    """Run a CIPW norm variant row-by-row, returning a DataFrame in wt%."""
-    moles = _norm_oxide_moles(df)
-    rows: dict = {}
-    for name, mole_row in moles.iterrows():
-        try:
-            rows[name] = row_fn(mole_row.to_dict(), normsum, cancrinite, spinel)
-        except Exception:  # noqa: BLE001 — skip unreadable rows, keep processing the rest
-            rows[name] = {col: float("nan") for col in result_names}
-
-    results = pd.DataFrame.from_dict(rows, orient="index")[result_names]
-
-    if not complete_results:
-        results = results.drop(columns=drop_columns, errors="ignore")
-        nrow = len(results)
-        zero_counts = (results == 0).sum(axis=0)
-        results = results.loc[:, zero_counts != nrow]
-        results = results[results["Total"].notna()]
-
-    return results
-
-
-def cipw_norm(
-    df: pd.DataFrame,
-    *,
-    normsum: bool = False,
-    cancrinite: bool = False,
-    spinel: bool = False,
-    complete_results: bool = False,
-) -> pd.DataFrame:
-    """Compute the standard CIPW norm (GCDkit-faithful).
-
-    Port of CIPW() from GCDkit/inst/Norms/CIPW.r.  Molecular weights
-    use petropandas's periodictable-based MW().
-
-    At minimum requires SiO₂, Al₂O₃, Fe₂O₃, FeO, MgO, CaO, Na₂O,
-    K₂O.  Optional: TiO₂, MnO, P₂O₅, H₂O (as F proxy), CO₂, S.
-    Missing oxides default to 0.
-
-    Args:
-        df: DataFrame with oxide wt% columns.
-        normsum: If True, normalize the norm so the mineral sum equals 100.
-        cancrinite: If True, form cancrinite (Nc) from Na₂O + CO₂ before
-            the calcite step.
-        spinel: If True, form spinel (Sp) from corundum + (Mg,Fe)O when
-            SiO₂ < 45 (molar).
-        complete_results: If True, keep all normative-mineral columns
-            including sub-mineral splits (En, Fs, Fo, Fa, MgDi, FeDi)
-            and columns that are zero for every sample.
-
-    Returns:
-        DataFrame indexed like the input, with normative-mineral columns
-        in wt% (Q, Or, Ab, An, Di, Hy, Mt, Il, Ap, …) plus a Total column.
-    """
-    return _run_cipw_norm(
-        df,
-        _cipw_norm_row,
-        CIPW_RESULT_NAMES,
-        normsum=normsum,
-        cancrinite=cancrinite,
-        spinel=spinel,
-        complete_results=complete_results,
-        drop_columns=_CIPW_DROP_COLUMNS,
+    import warnings
+
+    moles = {}
+    wt_sum = pd.Series(0.0, index=oxides.index)
+    for ion, parts in MELT_CATIONS.items():
+        total = pd.Series(0.0, index=oxides.index)
+        for ox, n in parts:
+            if ox in oxides.columns:
+                col = pd.to_numeric(oxides[ox], errors="coerce").fillna(0.0)
+                wt_sum = wt_sum + col
+                total = total + n * col / MW(ox)
+        moles[ion] = total
+    cations = pd.DataFrame(moles, index=oxides.index)
+    frac = cations.div(cations.sum(axis=1).where(cations.sum(axis=1) > 0), axis=0)
+    out = frac.copy()
+    out["M"] = (frac["Na{+}"] + frac["K{+}"] + 2.0 * frac["Ca{2+}"]) / (
+        frac["Al{3+}"] * frac["Si{4+}"]
     )
-
-
-def cipw_norm_hb(
-    df: pd.DataFrame,
-    *,
-    normsum: bool = False,
-    cancrinite: bool = False,
-    spinel: bool = False,
-    complete_results: bool = False,
-) -> pd.DataFrame:
-    """Compute the CIPW norm with hornblende/biotite recasting (GCDkit).
-
-    Port of CIPWhb() from GCDkit/inst/Norms/CIPWhb.r.  Mafic components
-    are recast into biotite (Bi) and hornblende (Hbl) instead of
-    diopside/hypersthene/olivine.
-
-    Args:
-        df: DataFrame with oxide wt% columns.
-        normsum: If True, normalize the norm so the mineral sum equals 100.
-        cancrinite: If True, form cancrinite (Nc) from Na₂O + CO₂.
-        spinel: If True, form spinel when SiO₂ < 45 (molar).
-        complete_results: If True, keep all normative-mineral columns
-            including sub-mineral splits and zero-only columns.
-
-    Returns:
-        DataFrame indexed like the input, with normative-mineral columns
-        in wt% plus a Total column.
-    """
-    return _run_cipw_norm(
-        df,
-        _cipwhb_norm_row,
-        CIPWHB_RESULT_NAMES,
-        normsum=normsum,
-        cancrinite=cancrinite,
-        spinel=spinel,
-        complete_results=complete_results,
-        drop_columns=_CIPWHB_DROP_COLUMNS,
-    )
-
-
-# -- Simple CIPW (original, kept for backward compatibility) -----------------
-
-
-def cipw_norm_simple(df: pd.DataFrame) -> pd.DataFrame:
-    """Compute CIPW normative mineralogy — simple version.
-
-    This is the original simplified CIPW implementation kept for backward
-    compatibility.  For the GCDkit-faithful norm, use [`cipw_norm`][petropandas._calc.cipw_norm].
-
-    At minimum requires SiO₂, Al₂O₃, Fe₂O₃, FeO, MgO, CaO, Na₂O,
-    K₂O.  Optional: TiO₂, MnO, P₂O₅, Cr₂O₃, SO₃.  Missing oxides
-    default to 0.
-
-    Args:
-        df: DataFrame with oxide wt% columns.
-
-    Returns:
-        DataFrame with normative mineral columns in wt%.
-    """
-
-    # ---- 1. read wt% and convert to molar proportions -----------------------
-    idx = df.index
-    zeros = pd.Series(0.0, index=idx)
-
-    ox = {
-        "SiO2": df.get("SiO2", zeros),
-        "TiO2": df.get("TiO2", zeros),
-        "Al2O3": df.get("Al2O3", zeros),
-        "Fe2O3": df.get("Fe2O3", zeros),
-        "FeO": df.get("FeO", zeros),
-        "MgO": df.get("MgO", zeros),
-        "CaO": df.get("CaO", zeros),
-        "Na2O": df.get("Na2O", zeros),
-        "K2O": df.get("K2O", zeros),
-        "P2O5": df.get("P2O5", zeros),
-        "Cr2O3": df.get("Cr2O3", zeros),
-    }
-
-    mol: dict[str, pd.Series] = {}
-    for name, vals in ox.items():
-        mol[name] = vals / MW(name)
-
-    sio2 = mol["SiO2"]
-    al2o3 = mol["Al2O3"]
-    fe2o3 = mol["Fe2O3"]
-    feo = mol["FeO"]
-    mgo = mol["MgO"]
-    cao = mol["CaO"]
-    nao = mol["Na2O"]
-    k2o = mol["K2O"]
-    p2o5 = mol["P2O5"]
-    cr2o3 = mol["Cr2O3"]
-
-    def z() -> pd.Series:
-        return pd.Series(0.0, index=idx)
-
-    # ---- 2. normative minerals (assigned in stoichiometric order) -----------
-
-    # Apatite  — 3CaO·P₂O₅ (simplified)
-    ap = p2o5.copy()
-    cao = cao - 3 * ap
-
-    # Ilmenite  FeO·TiO₂
-    il = mol["TiO2"].copy()
-    feo = feo - il
-
-    # Magnetite  FeO·Fe₂O₃
-    mt = fe2o3.copy()
-    feo = feo - mt
-    fe2o3 = z()
-
-    # Chromite  FeO·Cr₂O₃
-    cr = cr2o3.copy()
-    feo = feo - cr
-
-    # Orthoclase  K₂O·Al₂O₃·6SiO₂
-    or_ = k2o.copy()
-    al2o3 = al2o3 - or_
-    sio2 = sio2 - 6 * or_
-    k2o = z()
-
-    # Albite  Na₂O·Al₂O₃·6SiO₂
-    ab = nao.copy()
-    al2o3 = al2o3 - ab
-    sio2 = sio2 - 6 * ab
-    nao = z()
-
-    # Anorthite  CaO·Al₂O₃·2SiO₂
-    an = al2o3.clip(lower=0)
-    an = an.clip(upper=cao)
-    al2o3 = al2o3 - an
-    sio2 = sio2 - 2 * an
-    cao = cao - an
-
-    # Corundum  Al₂O₃ (excess aluminium)
-    c = al2o3.clip(lower=0)
-
-    # Diopside  CaO·MgO·2SiO₂ = CaMgSi₂O₆
-    di = cao.clip(lower=0).clip(upper=mgo.clip(lower=0))
-    cao = cao - di
-    mgo = mgo - di
-    sio2 = sio2 - 2 * di
-
-    # Hypersthene  (Mg,Fe)O·SiO₂
-    hy_mg = mgo.clip(lower=0)
-    hy_fe = feo.clip(lower=0)
-    hy_total = hy_mg + hy_fe
-    hy_total = hy_total.clip(upper=sio2.clip(lower=0))
-    scale = hy_total / hy_total.replace(0, 1)
-    hy_mg = hy_mg * scale
-    hy_fe = hy_fe * scale
-    sio2 = sio2 - hy_mg - hy_fe
-    mgo = mgo - hy_mg
-    feo = feo - hy_fe
-
-    # Quartz  SiO₂ (excess silica)
-    qz = sio2.clip(lower=0)
-
-    # ---- 3. convert normative moles → wt% -----------------------------------
-
-    def _to_wt(moles: pd.Series, formula: str) -> pd.Series:
-        return moles * MW(formula)
-
-    norm_wt: dict[str, pd.Series] = {}
-    norm_wt["Ap"] = _to_wt(ap, "Ca3(PO4)2")
-    norm_wt["Il"] = _to_wt(il, "FeTiO3")
-    norm_wt["Mt"] = _to_wt(mt, "Fe3O4")
-    norm_wt["Crn"] = _to_wt(cr, "FeCr2O4")
-    norm_wt["Or"] = _to_wt(or_, "K2Al2Si6O16")
-    norm_wt["Ab"] = _to_wt(ab, "Na2Al2Si6O16")
-    norm_wt["An"] = _to_wt(an, "CaAl2Si2O8")
-    norm_wt["C"] = _to_wt(c, "Al2O3")
-    norm_wt["Di"] = _to_wt(di, "CaMgSi2O6")
-    norm_wt["Hy"] = hy_mg * MW("MgSiO3") + hy_fe * MW("FeSiO3")
-    norm_wt["Q"] = _to_wt(qz, "SiO2")
-
-    result = pd.DataFrame(norm_wt, index=idx)
-
-    # drop zero-only columns
-    result = result.loc[:, (result != 0).any(axis=0)]
-
-    return result
+    out["Mg#"] = frac["Mg{2+}"] / (frac["Mg{2+}"] + frac["Fe{2+}"])
+    odd = (wt_sum < 70.0) | (wt_sum > 102.0)
+    if odd.any():
+        warnings.warn(
+            f"{int(odd.sum())} melt analysis(es) have a sum of the eight major oxides outside "
+            "70-102 wt%; are the oxides in wt%?",
+            UserWarning,
+            stacklevel=3,
+        )
+    return out

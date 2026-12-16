@@ -64,7 +64,11 @@ class Spinel(Phase):
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "M1", "capacity": 1.0, "priority": ["Mg{2+}", "Fe{2+}"]},
-        {"name": "M2", "capacity": 2.0, "priority": ["Al{3+}", "Fe{3+}", "Ti{4+}"]},
+        {
+            "name": "M2",
+            "capacity": 2.0,
+            "priority": ["Al{3+}", "Fe{3+}", "Ti{4+}", "Cr{3+}", "Mg{2+}", "Fe{2+}"],
+        },
     ]
 
     def _preprocess_oxides(self, oxide_df):

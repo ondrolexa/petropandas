@@ -52,12 +52,24 @@ class Epidote(Phase):
 
     # -- petropandas Mineral metadata (from old TC_ep / TC_Epidote) --
     n_oxygens = 12.5
+    n_oxygens_hydrous = 13
     ideal_cations = None
     analytical_total_range = (98.0, 102.0)
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
-        {"name": "M1", "capacity": 1.0, "priority": ["Al{3+}", "Fe{3+}"]},
-        {"name": "M3", "capacity": 1.0, "priority": ["Al{3+}", "Fe{3+}"]},
+        {"name": "T", "capacity": 3.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "A", "capacity": 2.0, "priority": ["Ca{2+}", "Mn{2+}", "Sr{2+}"]},
+        {"name": "M2", "capacity": 1.0, "priority": ["Al{3+}"]},
+        {
+            "name": "M1",
+            "capacity": 1.0,
+            "priority": ["Al{3+}", "Fe{3+}", "Ti{4+}", "Cr{3+}", "Fe{2+}", "Mg{2+}"],
+        },
+        {
+            "name": "M3",
+            "capacity": 1.0,
+            "priority": ["Al{3+}", "Fe{3+}", "Mn{2+}", "Fe{2+}", "Mg{2+}"],
+        },
     ]
 
     def _preprocess_oxides(self, oxide_df):

@@ -2,27 +2,38 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from petropandas._minerals import (
     Amp,
+    Amphibole,
+    Ap,
     Bt,
+    Cc,
     Chl,
     Cld,
     Cpx,
     Crd,
+    Dol,
     Ep,
     Fsp,
     Grt,
-    GrtFe3,
     Ilm,
+    Kfs,
+    Mag,
     Mineral,
     Ms,
+    Ol,
     Opx,
+    Pl,
+    Qz,
+    Rt,
     Spl,
     St,
     Ttn,
+    Zrn,
     mdb,
 )
 
@@ -33,8 +44,7 @@ from petropandas._minerals import (
 
 class TestMineralBase:
     def test_base_end_members_raises(self, diopside: pd.DataFrame) -> None:
-        m = Mineral()
-        m.n_oxygens = 6
+        m = Mineral(n_oxygens=6)
         with pytest.raises(NotImplementedError):
             m.end_members(diopside)
 
@@ -44,12 +54,14 @@ class TestMineralBase:
     def test_str_returns_abbreviation(self) -> None:
         assert str(Grt) == "Grt"
         assert str(Ms) == "Ms"
-        assert str(GrtFe3) == "GrtFe3"
 
     def test_repr_returns_name_abbreviation_cations_and_oxygens(self) -> None:
         assert repr(Grt) == "Garnet[Grt] cations=8 n_oxygens=12"
         assert repr(Ms) == "Muscovite[Ms] cations=7 n_oxygens=11"
-        assert repr(GrtFe3) == "GarnetFe3[GrtFe3] cations=8 n_oxygens=12"
+        assert (
+            repr(GRT_MATRIX)
+            == "Garnet[Grt] cations=8 n_oxygens=12 end_member_method='matrix'"
+        )
 
     def test_base_abbreviation_default(self) -> None:
         assert Mineral().abbreviation == ""
@@ -61,7 +73,6 @@ class TestMineralBase:
 
 _MINERAL_ABBREVIATIONS = {
     Grt: "Grt",
-    GrtFe3: "GrtFe3",
     Fsp: "Fsp",
     Cpx: "Cpx",
     Opx: "Opx",
@@ -76,6 +87,16 @@ _MINERAL_ABBREVIATIONS = {
     Crd: "Crd",
     Ilm: "Ilm",
     Spl: "Spl",
+    Zrn: "Zrn",
+    Rt: "Rt",
+    Qz: "Qz",
+    Ap: "Ap",
+    Ol: "Ol",
+    Mag: "Mag",
+    Pl: "Pl",
+    Kfs: "Kfs",
+    Cc: "Cc",
+    Dol: "Dol",
 }
 
 
@@ -108,7 +129,6 @@ class TestNameAndAbbreviation:
 
 _EXPECTED_MINERALS = [
     Grt,
-    GrtFe3,
     Fsp,
     Cpx,
     Opx,
@@ -123,6 +143,16 @@ _EXPECTED_MINERALS = [
     Crd,
     Ilm,
     Spl,
+    Zrn,
+    Rt,
+    Qz,
+    Ap,
+    Ol,
+    Mag,
+    Pl,
+    Kfs,
+    Cc,
+    Dol,
 ]
 
 
@@ -159,7 +189,7 @@ class TestMineralDatabase:
             mdb.by_abbreviation("nope")
 
     def test_repr(self) -> None:
-        assert repr(mdb) == "Mineral database (16 minerals available)"
+        assert repr(mdb) == "Mineral database (25 minerals available)"
 
     def test_exported_from_top_level(self) -> None:
         import petropandas
@@ -225,13 +255,42 @@ class TestGarnet:
 
 
 # ---------------------------------------------------------------------------
-# GarnetFe3
+# Garnet end_member_method="matrix"
 # ---------------------------------------------------------------------------
 
+GRT_MATRIX = Grt.variant(end_member_method="matrix")
 
-class TestGarnetFe3:
+
+class TestGarnetMatrixEndMembers:
+    def test_default_is_sequential(self) -> None:
+        assert Grt.end_member_method == "sequential"
+        assert GRT_MATRIX.end_member_method == "matrix"
+
+    def test_unknown_method_raises(self) -> None:
+        with pytest.raises(ValueError, match="end_member_method"):
+            Grt.variant(end_member_method="nope")
+
+    def test_apfu_and_sites_do_not_depend_on_method(
+        self, fe_garnet_multi: pd.DataFrame
+    ) -> None:
+        pd.testing.assert_frame_equal(
+            Grt.apfu(fe_garnet_multi), GRT_MATRIX.apfu(fe_garnet_multi)
+        )
+        pd.testing.assert_frame_equal(
+            Grt.site_allocations(fe_garnet_multi),
+            GRT_MATRIX.site_allocations(fe_garnet_multi),
+        )
+
+    def test_methods_give_different_end_members(
+        self, fe_garnet_multi: pd.DataFrame
+    ) -> None:
+        a = Grt.end_members(fe_garnet_multi)
+        b = GRT_MATRIX.end_members(fe_garnet_multi)
+        assert list(a.columns) == list(b.columns)
+        assert not a.equals(b)
+
     def test_apfu_columns(self, fe_garnet_multi: pd.DataFrame) -> None:
-        result = GrtFe3.apfu(fe_garnet_multi)
+        result = GRT_MATRIX.apfu(fe_garnet_multi)
         expected_cols = {
             "Si{4+}",
             "Al{3+}",
@@ -244,21 +303,21 @@ class TestGarnetFe3:
         assert expected_cols.issubset(set(result.columns))
 
     def test_end_members_columns(self, fe_garnet_multi: pd.DataFrame) -> None:
-        result = GrtFe3.end_members(fe_garnet_multi)
+        result = GRT_MATRIX.end_members(fe_garnet_multi)
         expected = {"Prp", "Alm", "Sps", "Grs", "Adr", "Uvr"}
         assert expected == set(result.columns)
 
     def test_end_members_sum(self, fe_garnet_multi: pd.DataFrame) -> None:
-        result = GrtFe3.end_members(fe_garnet_multi)
+        result = GRT_MATRIX.end_members(fe_garnet_multi)
         for _, row in result.iterrows():
             assert row.sum() == pytest.approx(100.0, abs=1.0)
 
     def test_andradite_ideal(self, andradite: pd.DataFrame) -> None:
-        result = GrtFe3.end_members(andradite)
+        result = GRT_MATRIX.end_members(andradite)
         assert result["Adr"].iloc[0] > 90.0
 
     def test_multi_row(self, fe_garnet_multi: pd.DataFrame) -> None:
-        result = GrtFe3.end_members(fe_garnet_multi)
+        result = GRT_MATRIX.end_members(fe_garnet_multi)
         assert len(result) == 3
 
 
@@ -599,7 +658,7 @@ class TestChlorite:
     ) -> None:
         """Without MnO/NiO, Clinochlore/Chamosite match the old mg/(mg+fe) split."""
         result = Chl.end_members(chlorite_multi)
-        apfu = Chl._raw_apfu(chlorite_multi)
+        apfu = Chl.formula(chlorite_multi).ions
         mg, fe = apfu["Mg{2+}"], apfu["Fe{2+}"]
         x_mg = mg / (mg + fe)
         si = apfu["Si{4+}"]
@@ -622,7 +681,7 @@ class TestChlorite:
         df["MnO"] = [3.0, 1.0, 0.5]
         df["NiO"] = [1.0, 0.5, 0.2]
         result = Chl.end_members(df)
-        apfu = Chl._raw_apfu(df)
+        apfu = Chl.formula(df).ions
         r2_tri = apfu["Mg{2+}"] + apfu["Fe{2+}"] + apfu["Mn{2+}"] + apfu["Ni{2+}"]
         si = apfu["Si{4+}"]
         x_normal = ((si - 2.0) / 1.0).clip(lower=0).clip(upper=1.0)
@@ -702,6 +761,120 @@ class TestEpidote:
 # ---------------------------------------------------------------------------
 
 
+# Spear and Kimball 1984 (RECAMP), Vernon (1962) hornblende, sample input and output, p. 319
+_VERNON_HBL = {
+    "Na2O": 1.20,
+    "MgO": 13.75,
+    "Al2O3": 13.01,
+    "SiO2": 45.42,
+    "K2O": 0.24,
+    "CaO": 10.92,
+    "TiO2": 0.74,
+    "MnO": 0.36,
+    "FeO": 12.36,
+}
+# Hawthorne et al. 2012, Appendix Table 1 (Deer et al. 1992 analysis, FeO + Fe2O3 as total FeO)
+_HAWTHORNE_APP = {
+    "SiO2": 51.63,
+    "Al2O3": 7.39,
+    "MnO": 0.17,
+    "MgO": 18.09,
+    "CaO": 12.32,
+    "Na2O": 0.61,
+    "FeO": 5.30 + 2.50 * 2 * 71.8444 / 159.688,
+}
+
+
+class TestAmphiboleFe3Constraints:
+    def test_default_is_the_average_of_the_bounds(self) -> None:
+        assert Amp.fe3_method == "average"
+        df = pd.DataFrame([_VERNON_HBL, _HAWTHORNE_APP]).fillna(0.0)
+        a = Amp.formula(df).ions
+        ratio = a["Fe{3+}"] / (a["Fe{3+}"] + a["Fe{2+}"])
+        assert ratio.to_numpy() == pytest.approx(
+            Amp.fe3_bounds(df)["ratio_avg"].to_numpy()
+        )
+
+    @pytest.mark.parametrize(
+        ("method", "fe3", "si"),
+        [("sum_ca", 0.168, 6.542), ("sum_na", 1.170, 6.399), ("average", 0.675, 6.469)],
+    )
+    def test_recamp_hornblende(self, method: str, fe3: float, si: float) -> None:
+        a = Amphibole(fe3_method=method).formula(pd.DataFrame([_VERNON_HBL])).ions
+        assert a["Fe{3+}"].iloc[0] == pytest.approx(fe3, abs=0.002)
+        assert a["Si{4+}"].iloc[0] == pytest.approx(si, abs=0.002)
+
+    def test_all_fe2_matches_printed_formula(self) -> None:
+        a = Amphibole(fe3_method="all_fe2").formula(pd.DataFrame([_VERNON_HBL])).ions
+        assert a["Fe{3+}"].iloc[0] == 0.0
+        assert a["Si{4+}"].iloc[0] == pytest.approx(6.566, abs=0.001)
+        assert a["Fe{2+}"].iloc[0] == pytest.approx(1.494, abs=0.001)
+
+    def test_hawthorne_appendix_bounds(self) -> None:
+        b = Amp.fe3_bounds(pd.DataFrame([_HAWTHORNE_APP]))
+        assert b["ratio_min"].iloc[0] == pytest.approx(0.149, abs=0.002)
+        assert b["ratio_max"].iloc[0] == pytest.approx(0.724, abs=0.002)
+        assert b["ratio_avg"].iloc[0] == pytest.approx(0.437, abs=0.002)
+        assert b["ratio_sum_fm"].iloc[0] == pytest.approx(0.745, abs=0.002)
+        assert b["Fe3_min"].iloc[0] == pytest.approx(0.132, abs=0.002)
+        assert b["Fe3_max"].iloc[0] == pytest.approx(0.634, abs=0.002)
+        assert bool(b["consistent"].iloc[0])
+
+    def test_charge_and_oxygen_basis_kept(self) -> None:
+        df = pd.DataFrame([_VERNON_HBL, _HAWTHORNE_APP]).fillna(0.0)
+        for method in ("sum_ca", "sum_na", "average", "all_fe3"):
+            a = Amphibole(fe3_method=method).formula(df).ions
+            charge = a["Fe{2+}"] * 2 + a["Fe{3+}"] * 3
+            for col in a.columns:
+                if col not in ("Fe{2+}", "Fe{3+}"):
+                    ion = col
+                    q = {
+                        "Si{4+}": 4,
+                        "Al{3+}": 3,
+                        "Ti{4+}": 4,
+                        "Mn{2+}": 2,
+                        "Mg{2+}": 2,
+                        "Ca{2+}": 2,
+                        "Na{+}": 1,
+                        "K{+}": 1,
+                    }.get(ion)
+                    if q is not None:
+                        charge = charge + a[col] * q
+            assert charge.to_numpy() == pytest.approx(46.0, abs=1e-9)
+
+    def test_bounds_order_and_columns(self) -> None:
+        b = Amp.fe3_bounds(pd.DataFrame([_VERNON_HBL]))
+        assert (
+            b["ratio_min"].iloc[0] <= b["ratio_avg"].iloc[0] <= b["ratio_max"].iloc[0]
+        )
+        assert b["ratio_min"].iloc[0] == pytest.approx(0.113, abs=0.002)
+        assert b["ratio_max"].iloc[0] == pytest.approx(0.803, abs=0.002)
+        assert {"Fe3_min", "Fe3_max", "Fe3_avg", "consistent", "ratio_sum_ca"} <= set(
+            b.columns
+        )
+
+    def test_schumacher_equals_all_cations_15(self) -> None:
+        # the default sums every cation including Na and K to 15; this is why it differs from SUM NA = 15
+        a = Amphibole(fe3_method="schumacher").formula(pd.DataFrame([_VERNON_HBL])).ions
+        ratio = a["Fe{3+}"].iloc[0] / (a["Fe{3+}"].iloc[0] + a["Fe{2+}"].iloc[0])
+        assert ratio == pytest.approx(0.895, abs=0.002)
+
+    def test_unknown_method(self) -> None:
+        with pytest.raises(ValueError, match="fe3_method"):
+            Amphibole(fe3_method="bad")
+
+    def test_accessor_uses_method(self) -> None:
+        df = pd.DataFrame([_VERNON_HBL])
+        lo = df.mineral.end_members(Amphibole(fe3_method="sum_ca"))
+        hi = df.mineral.end_members(Amphibole(fe3_method="sum_na"))
+        assert not np.allclose(lo.to_numpy(), hi.to_numpy())
+
+    def test_split_already_done_is_kept(self) -> None:
+        df = pd.DataFrame([dict(_VERNON_HBL, Fe2O3=1.0, FeO=11.0)])
+        a = Amphibole(fe3_method="sum_ca").formula(df).ions
+        assert a["Fe{3+}"].iloc[0] > 0
+
+
 class TestAmphibole:
     def test_apfu_columns(self, amphibole_multi: pd.DataFrame) -> None:
         result = Amp.apfu(amphibole_multi)
@@ -749,8 +922,16 @@ class TestAmphibole:
             "Pargasite",
             "Ferro-Pargasite",
             "Tschermakite",
-            "Richterite",
             "Winchite",
+            "Ferro-Winchite",
+            "Barroisite",
+            "Ferro-Barroisite",
+            "Richterite",
+            "Ferro-Richterite",
+            "Katophorite",
+            "Ferro-Katophorite",
+            "Taramite",
+            "Ferro-Taramite",
             "Glaucophane",
             "Ferro-Glaucophane",
             "Riebeckite",
@@ -762,6 +943,82 @@ class TestAmphibole:
         result = Amp.end_members(amphibole_multi)
         for _, row in result.iterrows():
             assert row.sum() == pytest.approx(100.0, abs=2.0)
+
+    def test_tetrahedral_al_filled_before_c(
+        self, amphibole_multi: pd.DataFrame
+    ) -> None:
+        """T is allocated first, so a hornblende with Si < 8 puts its Al in T."""
+        result = Amp.site_allocations(amphibole_multi)
+        si_t = result[("T", "Si{4+}")]
+        al_t = result[("T", "Al{3+}")]
+        assert (al_t > 0).all()
+        assert np.allclose(si_t + al_t, 8.0, atol=1e-6)
+
+    def test_calcic_tschermak_components_appear(
+        self, amphibole_multi: pd.DataFrame
+    ) -> None:
+        result = Amp.end_members(amphibole_multi)
+        row0 = result.iloc[0]
+        assert row0["Tschermakite"] + row0["Pargasite"] > 1.0
+
+    def test_sodic_calcic_group_sums_to_100(self) -> None:
+        """Na(B)/ΣB between 0.25 and 0.75 gives sodic-calcic roots summing to 100."""
+        df = pd.DataFrame(
+            {
+                "SiO2": [55.0, 48.0, 44.0],
+                "TiO2": [0.1, 0.3, 0.3],
+                "Al2O3": [3.0, 8.0, 12.0],
+                "FeO": [4.0, 4.0, 4.0],
+                "MgO": [20.0, 17.0, 14.0],
+                "CaO": [6.0, 6.0, 6.0],
+                "Na2O": [4.5, 4.5, 4.5],
+                "K2O": [0.1, 0.1, 0.1],
+                "MnO": [0.1, 0.1, 0.1],
+            },
+        )
+        em = Amp.end_members(df)
+        sodic_calcic = [
+            "Winchite",
+            "Ferro-Winchite",
+            "Barroisite",
+            "Ferro-Barroisite",
+            "Richterite",
+            "Ferro-Richterite",
+            "Katophorite",
+            "Ferro-Katophorite",
+            "Taramite",
+            "Ferro-Taramite",
+        ]
+        sf = Amp.site_allocations(df)
+        na_b = sf[("B", "Na{+}")]
+        b_cols = [c for c in sf.columns if c[0] == "B" and c[1] != "_unallocated"]
+        frac = na_b / sf[b_cols].sum(axis=1)
+        assert ((frac > 0.25) & (frac < 0.75)).all()
+        assert np.allclose(em[sodic_calcic].sum(axis=1), 100.0, atol=1e-6)
+        assert np.allclose(em.sum(axis=1), 100.0, atol=1e-6)
+
+    def test_group_follows_na_share_of_b(self, amphibole_multi: pd.DataFrame) -> None:
+        """The group is read from Na(B)/ΣB, not from Ca(B) being exactly zero."""
+        sf = Amp.site_allocations(amphibole_multi)
+        b_cols = [c for c in sf.columns if c[0] == "B" and c[1] != "_unallocated"]
+        frac = sf[("B", "Na{+}")] / sf[b_cols].sum(axis=1)
+        em = Amp.end_members(amphibole_multi)
+        calcic = em[
+            [
+                "Tremolite",
+                "Actinolite",
+                "Edenite",
+                "Ferro-Edenite",
+                "Pargasite",
+                "Ferro-Pargasite",
+                "Tschermakite",
+            ]
+        ]
+        for i in range(len(em)):
+            if frac.iloc[i] <= 0.25:
+                assert calcic.iloc[i].sum() == pytest.approx(100.0, abs=1e-6)
+            else:
+                assert calcic.iloc[i].sum() == pytest.approx(0.0, abs=1e-9)
 
     def test_multi_row(self, amphibole_multi: pd.DataFrame) -> None:
         result = Amp.apfu(amphibole_multi)
@@ -891,7 +1148,7 @@ class TestChloritoid:
         t_cols = [c for c in result.columns if c[0] == "T" and c[1] != "_unallocated"]
         t_total = result[t_cols].sum(axis=1)
         for val in t_total:
-            assert val == pytest.approx(2.0, abs=0.1)
+            assert val == pytest.approx(1.0, abs=0.05)
 
     def test_end_members_columns(self, chloritoid_multi: pd.DataFrame) -> None:
         result = Cld.end_members(chloritoid_multi)
@@ -909,7 +1166,7 @@ class TestChloritoid:
 
     def test_fe_dominant(self, chloritoid: pd.DataFrame) -> None:
         result = Cld.end_members(chloritoid)
-        assert result["Cld"].iloc[0] > 60.0
+        assert result["Cld"].iloc[0] > 50.0
 
     def test_mg_dominant_row(self, chloritoid_multi: pd.DataFrame) -> None:
         result = Cld.end_members(chloritoid_multi)

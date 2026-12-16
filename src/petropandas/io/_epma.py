@@ -73,7 +73,7 @@ def _column(values: list[Any], formula: bool) -> pd.Series:
         cells = [c.strip() if isinstance(c, str) else c for c in cells]
         try:
             return pd.Series([float(c) for c in cells], dtype=float)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return pd.Series(cells, dtype=object)
     if any(isinstance(c, str) for c in cells):
         return pd.Series(cells, dtype=object)

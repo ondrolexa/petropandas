@@ -239,11 +239,14 @@ class TestCationsAccessor:
         a2 = a1.cations(n_oxygens=6)
         pd.testing.assert_frame_equal(a1, a2)
 
-    def test_element_columns_included(self) -> None:
-        df = pd.DataFrame({"SiO2": [50.0], "MgO": [20.0], "CaO": [10.0], "F": [0.5]})
+    def test_anions_excluded(self) -> None:
+        df = pd.DataFrame(
+            {"SiO2": [50.0], "MgO": [20.0], "CaO": [10.0], "F": [0.5], "Cl": [0.1]}
+        )
         result = df.cations(n_oxygens=6)
-        assert "F" in result.columns
-        assert result["F"].iloc[0] == pytest.approx(0.5 / 19.0, abs=0.001)
+        assert "F" not in result.columns
+        assert "Cl" not in result.columns
+        assert "F" in df.moles().columns
 
 
 # ---------------------------------------------------------------------------
@@ -329,3 +332,29 @@ class TestOxidesReduce:
     def test_no_fe2o3_silent(self, fe_pyroxene: pd.DataFrame) -> None:
         result = fe_pyroxene.oxides.reduce()
         pd.testing.assert_frame_equal(result, fe_pyroxene.oxides())
+
+
+class TestHalogensAndVolatiles:
+    def test_oxygen_equivalent(self) -> None:
+        df = pd.DataFrame({"SiO2": [90.0], "F": [2.0], "Cl": [1.0]})
+        assert df.oxides.oxygen_equivalent().iloc[0] == pytest.approx(
+            0.4211 * 2 + 0.2256 * 1, abs=1e-3
+        )
+
+    def test_total_corrects_halogens(self) -> None:
+        df = pd.DataFrame({"SiO2": [90.0], "F": [2.0]})
+        assert df.oxides.total(correct_halogens=False).iloc[0] == pytest.approx(92.0)
+        assert df.oxides.total().iloc[0] == pytest.approx(92.0 - 0.4211 * 2, abs=1e-3)
+
+    def test_anhydrous(self) -> None:
+        df = pd.DataFrame(
+            {"SiO2": [60.0], "Al2O3": [20.0], "LOI": [10.0], "F": [1.0], "Cl": [1.0]}
+        )
+        result = df.bulk.anhydrous()
+        assert list(result.columns) == ["SiO2", "Al2O3"]
+        assert result.sum(axis=1).iloc[0] == pytest.approx(100.0)
+        assert result["SiO2"].iloc[0] == pytest.approx(75.0)
+
+    def test_loi_corrected(self) -> None:
+        df = pd.DataFrame({"SiO2": [50.0], "FeO": [10.0], "LOI": [2.0]})
+        assert df.bulk.loi_corrected().iloc[0] == pytest.approx(2.0 + 1.113, abs=0.01)

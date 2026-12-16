@@ -1,6 +1,6 @@
 # Accessors
 
-petropandas registers five DataFrame accessors and one Series accessor for
+petropandas registers six DataFrame accessors and one Series accessor (`series.oxide`, also `series.mineral`) for
 seamless mineral analysis workflows.
 
 ## OxidesAccessor
@@ -18,6 +18,12 @@ seamless mineral analysis workflows.
 ## CationsAccessor
 
 ::: petropandas._accessors.CationsAccessor
+    options:
+      inherited_members: true
+
+## ElementsAccessor
+
+::: petropandas._accessors.ElementsAccessor
     options:
       inherited_members: true
 

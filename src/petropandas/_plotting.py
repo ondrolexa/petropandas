@@ -82,7 +82,18 @@ class BasePlot(ABC):
         self._groups.append((data, label, style))
 
     def render(self) -> tuple[Figure, Axes]:
-        """Build the figure from all registered groups without displaying it."""
+        """Build the figure from all registered groups without displaying it.
+
+        Use it to tweak the result with matplotlib before showing or saving.
+
+        Returns:
+            The matplotlib ``(Figure, Axes)``.
+
+        Examples:
+            >>> fig, ax = plot.render()
+            >>> ax.set_xlim(0, 1)
+            >>> fig.savefig("plot.png", dpi=200)
+        """
         fig, ax = plt.subplots(
             figsize=self.figsize, constrained_layout=True, **self._subplot_kwargs()
         )
@@ -108,7 +119,14 @@ class BasePlot(ABC):
         plt.show()
 
     def savefig(self, *args: Any, **kwargs: Any) -> None:
-        """Build and save the figure to file. Same signature as `matplotlib.pyplot.savefig`."""
+        """Build and save the figure to file.
+
+        Args:
+            *args: Forwarded to `matplotlib.figure.Figure.savefig`, usually the file name;
+                the format follows its extension (png, pdf, svg, ...).
+            **kwargs: Forwarded to `matplotlib.figure.Figure.savefig`, e.g. ``dpi=300``,
+                ``bbox_inches="tight"``.
+        """
         fig, _ = self.render()
         fig.savefig(*args, **kwargs)
         plt.close(fig)
@@ -1203,7 +1221,11 @@ class IsoconPlot(BasePlot):
             self._groups.append(((result, s), lab, style))
 
     def render(self) -> tuple[Figure, Axes]:
-        """Build the figure; see `BasePlot.render`."""
+        """Build the figure; see `BasePlot.render`.
+
+        Returns:
+            The matplotlib ``(Figure, Axes)``.
+        """
         fig, ax = super().render()
         # constrained_layout needs a second pass to settle around a fixed
         # box aspect; without it an outside legend can be clipped.
@@ -1521,3 +1543,260 @@ class GresensPlot(BasePlot):
     def _finalize_legend(self, ax: Axes) -> None:
         if self.legend and ax.get_legend_handles_labels()[0]:
             ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, "fontsize": 8, **self.legend_kwargs})
+
+
+class PTPlot(BasePlot):
+    """Pressure-temperature diagram of thermobarometer results and calibration curves.
+
+    ``add()`` draws the rows of a result table (``T_C`` and ``P_kbar``, as returned by ``tb.solve_pt()`` or
+    ``tb.run()``). Rows that did not converge or are outside the calibration (``converged`` and ``in_range``
+    columns) are drawn open, so no row disappears. ``add_curve()`` draws what one calibration allows at the
+    composition of one row: T against P for a thermometer with a pressure term, P against T for a barometer
+    with a temperature term, and a vertical or horizontal line where it has none. The crossing of a thermometer
+    and a barometer curve is the P-T estimate of that row.
+    """
+
+    def __init__(
+        self,
+        *,
+        t_range: tuple[float, float] = (300.0, 1000.0),
+        p_range: tuple[float, float] = (0.0, 20.0),
+        **kwargs: Any,
+    ) -> None:
+        """Configure a P-T diagram.
+
+        Args:
+            t_range: Temperature range in °C for the barometer curves and the axis.
+            p_range: Pressure range in kbar for the thermometer curves and the axis.
+            **kwargs: Forwarded to ``BasePlot.__init__``.
+        """
+        super().__init__(**kwargs)
+        self.t_range = t_range
+        self.p_range = p_range
+        self._flagged = False
+
+    def add(
+        self, data: pd.DataFrame, *, label: str | None = None, **style: Any
+    ) -> None:
+        """Register result rows with ``T_C`` and ``P_kbar`` columns.
+
+        Args:
+            data: Result table; ``converged`` and ``in_range`` columns, when present, mark rows drawn open.
+            label: Legend entry.
+            **style: Forwarded to ``Axes.scatter`` (e.g. ``color``, ``marker``).
+
+        Raises:
+            ValueError: If ``T_C`` or ``P_kbar`` is missing.
+        """
+        missing = [c for c in ("T_C", "P_kbar") if c not in data.columns]
+        if missing:
+            msg = f"data lacks column(s) {missing}; give a result with T_C and P_kbar"
+            raise ValueError(msg)
+        self._groups.append((("points", data), label, style))
+
+    def add_curve(
+        self,
+        calibration: Any,
+        *,
+        data: pd.DataFrame | None = None,
+        phases: dict[str, pd.DataFrame] | None = None,
+        row: int = 0,
+        label: str | None = None,
+        n: int = 100,
+        options: dict[str, Any] | None = None,
+        **style: Any,
+    ) -> None:
+        """Register the curve of one calibration at the composition of one row.
+
+        Args:
+            calibration: A thermometer or barometer.
+            data: Component table of its method (or give ``phases``).
+            phases: Analyses by role, as for ``calibration.temperature(**phases)``.
+            row: Row (position) of ``data``/``phases`` whose composition is used.
+            label: Legend entry; default the calibration name.
+            n: Number of points of a curve.
+            options: Calibration options (e.g. ``{"component": "Fe"}``).
+            **style: Forwarded to ``Axes.plot``.
+
+        Raises:
+            ValueError: If neither or both of ``data`` and ``phases`` are given.
+        """
+        if (data is None) == (phases is None):
+            msg = "give exactly one of data and phases"
+            raise ValueError(msg)
+        spec = (calibration, data, phases, row, n, options or {})
+        self._groups.append((("curve", spec), label or calibration.name, style))
+
+    def _rows(self, frame: pd.DataFrame, row: int, n: int) -> pd.DataFrame:
+        return frame.iloc[[row] * n].reset_index(drop=True)
+
+    def _curve(self, spec: tuple) -> tuple[np.ndarray, np.ndarray]:
+        cal, data, phases, row, n, options = spec
+        kw: dict[str, Any] = dict(options)
+        if cal.solves_for == "T":
+            has_p = cal.accepts_pressure
+            m = n if has_p else 1
+            p = np.linspace(*self.p_range, m)
+            if has_p:
+                kw["pressure_kbar"] = p
+            res = (
+                cal.temperature(data=self._rows(data, row, m), **kw)
+                if data is not None
+                else cal.temperature(
+                    **{k: self._rows(v, row, m) for k, v in phases.items()}, **kw
+                )
+            )
+            t = res["T_C"].to_numpy()
+            return (t, p) if has_p else (np.repeat(t, 2), np.array(self.p_range))
+        has_t = getattr(cal, "needs_temperature", True)
+        m = n if has_t else 1
+        t_grid = np.linspace(*self.t_range, m)
+        if has_t:
+            kw["temperature_c"] = t_grid
+        res = (
+            cal.pressure(data=self._rows(data, row, m), **kw)
+            if data is not None
+            else cal.pressure(
+                **{k: self._rows(v, row, m) for k, v in phases.items()}, **kw
+            )
+        )
+        p = res["P_kbar"].to_numpy()
+        return (t_grid, p) if has_t else (np.array(self.t_range), np.repeat(p, 2))
+
+    def _plot_group(
+        self, ax: Axes, data: Any, *, label: str | None, **style: Any
+    ) -> None:
+        kind, payload = data
+        style = dict(style)
+        if kind == "curve":
+            x, y = self._curve(payload)
+            ax.plot(x, y, label=label, **style)
+            return
+        color = style.pop("color", f"C{len(ax.collections) % 10}")
+        ok = np.ones(len(payload), dtype=bool)
+        for flag in ("converged", "in_range"):
+            if flag in payload.columns:
+                ok &= payload[flag].fillna(False).to_numpy(dtype=bool)
+        t, p = payload["T_C"].to_numpy(), payload["P_kbar"].to_numpy()
+        ax.scatter(t[ok], p[ok], color=color, label=label, **style)
+        if (~ok).any():
+            ax.scatter(
+                t[~ok],
+                p[~ok],
+                facecolors="none",
+                edgecolors=color,
+                label=None if self._flagged else "outside range / not converged",
+                **style,
+            )
+            self._flagged = True
+
+    def _apply_axis_labels(self, ax: Axes) -> None:
+        ax.set_xlabel("T (°C)")
+        ax.set_ylabel("P (kbar)")
+        ax.set_xlim(*self.t_range)
+        ax.set_ylim(*self.p_range)
+
+    def _finalize_legend(self, ax: Axes) -> None:
+        if self.legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, **self.legend_kwargs})
+
+
+class CalibrationComparePlot(BasePlot):
+    """Calibrations of one method side by side, from the result of ``tb.compare()``.
+
+    Without ``reference`` each pair is a position on the x axis and each calibration is a marker series, so
+    the spread of the calibrations at one pair is a vertical strip. With ``reference`` (for example the
+    ``expected_T_C`` of a benchmark) the reference is the x axis, a 1:1 line is drawn, and a calibration's
+    distance from it is its error. Rows outside the calibration range are drawn open.
+    """
+
+    def __init__(self, *, quantity: str = "T_C", **kwargs: Any) -> None:
+        """Configure a comparison plot.
+
+        Args:
+            quantity: ``"T_C"`` or ``"P_kbar"``: the column of the comparison to plot.
+            **kwargs: Forwarded to ``BasePlot.__init__``.
+        """
+        super().__init__(**kwargs)
+        self.quantity = quantity
+        self._with_reference = False
+
+    def add(  # type: ignore[override]
+        self,
+        result: pd.DataFrame,
+        *,
+        reference: Any = None,
+        label: str | None = None,
+        **style: Any,
+    ) -> None:
+        """Register a comparison table.
+
+        Args:
+            result: Output of ``tb.compare()`` (columns ``(calibration, quantity)``), or a plain table with one
+                column per calibration.
+            reference: Reference values per row (a column name of ``result``, a Series or an array);
+                ``None`` plots against the row position.
+            label: Prefix of the legend entries.
+            **style: Forwarded to ``Axes.scatter``.
+
+        Raises:
+            ValueError: If the quantity is not in a ``tb.compare()`` result.
+        """
+        if isinstance(result.columns, pd.MultiIndex):
+            lv = result.columns.get_level_values(-1)
+            if self.quantity not in set(lv):
+                msg = f"result has no {self.quantity!r} columns"
+                raise ValueError(msg)
+            vals = result.xs(self.quantity, axis=1, level=-1)
+            ok = (
+                result.xs("in_range", axis=1, level=-1).astype(bool)
+                if "in_range" in set(lv)
+                else pd.DataFrame(True, index=vals.index, columns=vals.columns)
+            )
+        else:
+            vals = result
+            ok = pd.DataFrame(True, index=vals.index, columns=vals.columns)
+        if isinstance(reference, str):
+            reference = result[reference].to_numpy(dtype=float)
+        self._groups.append(((vals, ok, reference), label, style))
+
+    def _plot_group(
+        self, ax: Axes, data: Any, *, label: str | None, **style: Any
+    ) -> None:
+        vals, ok, reference = data
+        x = (
+            np.arange(len(vals), dtype=float)
+            if reference is None
+            else np.asarray(reference, dtype=float)
+        )
+        self._with_reference |= reference is not None
+        style = dict(style)
+        for i, cal in enumerate(vals.columns):
+            y = vals[cal].to_numpy(dtype=float)
+            good = ok[cal].to_numpy(dtype=bool)
+            color = style.get("color", f"C{i % 10}")
+            name = f"{label} {cal}" if label else str(cal)
+            kw = {k: v for k, v in style.items() if k != "color"}
+            ax.scatter(x[good], y[good], color=color, label=name, **kw)
+            if (~good).any():
+                ax.scatter(
+                    x[~good], y[~good], facecolors="none", edgecolors=color, **kw
+                )
+
+    def _apply_axis_labels(self, ax: Axes) -> None:
+        name = "T (°C)" if self.quantity == "T_C" else "P (kbar)"
+        ax.set_ylabel(name)
+        if self._with_reference:
+            lo = min(ax.get_xlim()[0], ax.get_ylim()[0])
+            hi = max(ax.get_xlim()[1], ax.get_ylim()[1])
+            ax.plot([lo, hi], [lo, hi], color="k", lw=0.8, zorder=0)
+            ax.set_xlim(lo, hi)
+            ax.set_ylim(lo, hi)
+            ax.set_xlabel(f"reference {name}")
+        else:
+            ax.set_xlabel("pair")
+            ax.xaxis.get_major_locator().set_params(integer=True)
+
+    def _finalize_legend(self, ax: Axes) -> None:
+        if self.legend and ax.get_legend_handles_labels()[0]:
+            ax.legend(**{**_LEGEND_OUTSIDE_KWARGS, **self.legend_kwargs})

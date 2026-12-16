@@ -48,6 +48,10 @@ theme:
 extra_css:
   - stylesheets/extra.css
 
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+
 extra:
   social:
     - icon: fontawesome/brands/github
@@ -74,7 +78,13 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - pymdownx.snippets:
       check_paths: true
-  - pymdownx.superfences
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
 
@@ -100,7 +110,7 @@ plugins:
               returns_multiple_items: false
               returns_named_value: false
             docstring_section_style: table
-            members_order: source
+            members_order: alphabetical
             merge_init_into_class: true
             # private members hidden, but keep __call__: it documents df.bulk(),
             # df.oxides() etc.; last matching filter wins
@@ -123,9 +133,35 @@ validation:
     anchors: warn
     unrecognized_links: warn
 
+# old URL kept as a pointer to getting-started/index.md
+not_in_nav: |
+  /installation.md
+
 nav:
   - Home: index.md
-  - Installation: installation.md
+  - Getting started:
+      - getting-started/index.md
+      - Quickstart: getting-started/quickstart.md
+      - Core concepts: getting-started/concepts.md
+      - Example data: getting-started/data.md
+  - Design:
+      - design/index.md
+      - Accessors: design/accessors.md
+      - Minerals and formulas: design/minerals.md
+      - Thermobarometry: design/thermobaro.md
+      - Bulk rock and mass transfer: design/bulk-masstransfer.md
+      - Input, plotting and database: design/io-plotting-db.md
+  - Theory:
+      - theory/index.md
+      - Formula recalculation: theory/formula-recalculation.md
+      - Minerals: theory/minerals.md
+      - THERMOCALC a-x models: theory/thermocalc-ax.md
+      - Thermobarometry: theory/thermobarometry.md
+      - Calibrations: theory/calibrations.md
+      - Bulk rock: theory/bulk-rock.md
+      - Mass balance: theory/mass-balance.md
+      - Compositional data: theory/compositional-data.md
+      - References: theory/references.md
   - Tutorials:
       - tutorials/index.md
       - Basic usage: tutorials/basic-usage.md
@@ -134,15 +170,20 @@ nav:
       - Bulk rock calculations: tutorials/bulk-rock.md
       - Mass balance: tutorials/mass-balance.md
       - Compositional data: tutorials/compositional-data.md
+      - Thermobarometry: tutorials/thermobarometry.md
       - PetroDB database: tutorials/database.md
+      - Equilibria with MAGEMin: tutorials/magemin.md
   - API reference:
       - api/index.md
       - accessors: api/accessors.md
       - minerals: api/minerals.md
+      - ima: api/ima.md
       - calc: api/calc.md
+      - thermobaro: api/thermobaro.md
       - masstransfer: api/masstransfer.md
       - plotting: api/plotting.md
       - io: api/io.md
       - database: api/database.md
+      - mageminapi: api/mageminapi.md
   - About:
       - Changelog: changelog.md

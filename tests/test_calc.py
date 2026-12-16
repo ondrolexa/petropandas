@@ -10,6 +10,7 @@ from petropandas._calc import (
     convert,
     eval_expr,
     fe2o3_to_feo,
+    fe3_ratio_from_sum,
     feo_to_fe2o3,
     from_apfu,
     molecular_weights,
@@ -19,6 +20,7 @@ from petropandas._calc import (
     reduce_moles,
     sort_apfu_columns,
     split_valence,
+    split_valence_by_ratio,
     to_apfu,
     to_moles,
     to_oxides,
@@ -130,6 +132,18 @@ class TestSplitValence:
         assert "Fe{2+}" in result.columns
         assert (result["Fe{2+}"] >= 0).all()
         assert (result["Fe{3+}"] >= 0).all()
+
+    @pytest.mark.parametrize("method", ["droop", "schumacher"])
+    def test_split_conserves_element_total(
+        self, fe_pyroxene: pd.DataFrame, method: str
+    ) -> None:
+        apfu = to_apfu(fe_pyroxene, n_oxygens=6)
+        result = split_valence(apfu, "Fe", method=method, n_oxygens=6, ideal_cations=4)
+        total = apfu["Fe{2+}"]
+        assert (result["Fe{2+}"] + result["Fe{3+}"]).iloc[0] == pytest.approx(
+            total.iloc[0]
+        )
+        assert result.sum(axis=1).iloc[0] == pytest.approx(apfu.sum(axis=1).iloc[0])
 
     def test_droop_mn(self, mn_garnet: pd.DataFrame) -> None:
         apfu = to_apfu(mn_garnet, n_oxygens=12)
@@ -612,3 +626,72 @@ class TestEvalExpr:
         df = pd.DataFrame({"Sps": [1.0, 2.0]})
         with pytest.raises(SyntaxError):
             eval_expr("Sps + Xx{2+}", df)
+
+
+class TestFe3ByRatio:
+    def _apfu(self) -> pd.DataFrame:
+        # 23 O, charge 46 with all iron as Fe2+
+        return pd.DataFrame(
+            {
+                "Si{4+}": [7.0],
+                "Al{3+}": [1.0],
+                "Mg{2+}": [4.0],
+                "Fe{2+}": [2.0],
+                "Ca{2+}": [2.0],
+                "Na{+}": [0.5],
+            }
+        )
+
+    def test_ratio_zero_keeps_everything(self) -> None:
+        a = self._apfu()
+        out = split_valence_by_ratio(a, 0.0)
+        assert out["Fe{3+}"].iloc[0] == 0.0
+        assert out["Fe{2+}"].iloc[0] == pytest.approx(2.0)
+        assert out["Si{4+}"].iloc[0] == pytest.approx(7.0)
+
+    def test_ratio_rescales_to_same_charge(self) -> None:
+        out = split_valence_by_ratio(self._apfu(), 0.5)
+        q = (
+            out["Si{4+}"] * 4
+            + out["Al{3+}"] * 3
+            + out["Mg{2+}"] * 2
+            + out["Fe{2+}"] * 2
+            + out["Fe{3+}"] * 3
+            + out["Ca{2+}"] * 2
+            + out["Na{+}"]
+        )
+        assert q.iloc[0] == pytest.approx(self._charge())
+        assert out["Fe{3+}"].iloc[0] == pytest.approx(out["Fe{2+}"].iloc[0])
+
+    def _charge(self) -> float:
+        a = self._apfu()
+        q = a["Si{4+}"] * 4 + a["Al{3+}"] * 3 + a["Mg{2+}"] * 2
+        q = q + a["Fe{2+}"] * 2 + a["Ca{2+}"] * 2 + a["Na{+}"]
+        return float(q.iloc[0])
+
+    def test_ratio_solves_the_sum(self) -> None:
+        a = self._apfu()
+        elems = ("Si", "Al", "Mg", "Fe", "Ca")
+        s0 = float(
+            a[["Si{4+}", "Al{3+}", "Mg{2+}", "Fe{2+}", "Ca{2+}"]].sum(axis=1).iloc[0]
+        )
+        target = s0 - 0.2
+        t = fe3_ratio_from_sum(a, elems, target)
+        assert 0.0 < t.iloc[0] < 1.0
+        out = split_valence_by_ratio(a, t)
+        s = (
+            out[["Si{4+}", "Al{3+}", "Mg{2+}", "Fe{2+}", "Fe{3+}", "Ca{2+}"]]
+            .sum(axis=1)
+            .iloc[0]
+        )
+        assert s == pytest.approx(target)
+
+    def test_unmet_sum_gives_non_positive_ratio(self) -> None:
+        t = fe3_ratio_from_sum(self._apfu(), ("Si",), 8.0)
+        assert t.iloc[0] < 0.0
+
+    def test_unknown_element(self) -> None:
+        with pytest.raises(ValueError, match="Unknown element"):
+            fe3_ratio_from_sum(self._apfu(), ("Si",), 8.0, element="X")
+        with pytest.raises(ValueError, match="Unknown element"):
+            split_valence_by_ratio(self._apfu(), 0.5, element="X")

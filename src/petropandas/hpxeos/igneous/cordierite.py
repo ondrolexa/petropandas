@@ -56,11 +56,15 @@ class Cordierite(Phase):
 
     # -- petropandas Mineral metadata (from old TC_cd) --
     n_oxygens = 18
+    channel_water = True
     ideal_cations = None
     analytical_total_range = (97.0, 101.0)
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
+        {"name": "T1", "capacity": 6.0, "priority": ["Si{4+}", "Al{3+}"]},
+        {"name": "T2", "capacity": 3.0, "priority": ["Al{3+}", "Ti{4+}", "Fe{3+}"]},
         {"name": "X", "capacity": 2.0, "priority": ["Fe{2+}", "Mg{2+}", "Mn{2+}"]},
+        {"name": "A", "capacity": 1.0, "priority": ["Na{+}", "K{+}", "Ca{2+}"]},
     ]
 
     def site_fractions(self, composition: pd.DataFrame) -> pd.DataFrame:

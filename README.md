@@ -9,6 +9,8 @@ Documentation: <https://petropandas.readthedocs.io>
 
 ## Install
 
+Requires Python 3.14 or later.
+
 ```bash
 uv sync
 ```
@@ -19,9 +21,10 @@ uv sync
 uv sync --extra lab    # Jupyter notebook workflows
 uv sync --extra tests  # running the test suite
 uv sync --extra docs   # building the documentation
+uv sync --extra magemin  # MAGEMin equilibria (petropandas.mageminapi), then `magemin-install`
 ```
 
-Contributors should instead run `uv sync --dev`, which installs all of the above plus `ruff` and `pre-commit`. Preview the documentation with `uv run mkdocs serve`; after editing a tutorial in `docs/tutorials/`, regenerate its outputs and figures with `uv run python scripts/render_tutorials.py`.
+Contributors should instead run `uv sync --dev`, which installs all of the above except `magemin`, plus `ruff` and `pre-commit` (add `--extra magemin` to work on `mageminapi`). Preview the documentation with `uv run mkdocs serve`; after editing a tutorial in `docs/tutorials/`, regenerate its outputs and figures with `uv run python scripts/render_tutorials.py`.
 
 On Linux, `pandas`' clipboard I/O (`pandas.read_clipboard()` / `DataFrame.to_clipboard()`) needs a system-level clipboard utility — install `xclip` or `xsel` via your system package manager (e.g. `sudo apt install xclip`).
 
@@ -81,41 +84,51 @@ Returns a DataFrame of 0–1 scores per criterion (1 = perfect fit).
 
 | Mineral | Instance | O₂ | Cations | Fe method | End-members |
 |---------|----------|----|---------|-----------|-------------|
-| Garnet | `Grt` | 12 | 8 | Droop | Prp, Alm, Sps |
-| Garnet (Fe³⁺) | `GrtFe3` | 12 | 8 | Matrix inversion | Prp, Alm, Sps, Grs, Adr, Uvr |
+| Garnet | `Grt` | 12 | 8 | Droop | Prp, Alm, Sps, Grs, Adr, Uvr (`Grt.variant(end_member_method="matrix")`: matrix inversion) |
 | Feldspar | `Fsp` | 8 | 5 | — | An, Ab, Or |
 | Clinopyroxene | `Cpx` | 6 | 4 | Droop | Jd, Ae, Wo, En, Fs |
 | Orthopyroxene | `Opx` | 6 | 4 | Droop | MgTs, Wo, En, Fs |
 | Muscovite | `Ms` | 11 | 7 | — | Al-Cel, Fe-Al-Cel, Prl, Mrg, Pg, Ms, Trioct |
 | Biotite | `Bt` | 11 | 7 | — | Phl, Ann, Eas, Sid, Dioct |
-| Staurolite | `St` | 48 | 29.5† | — | Fe-St, Mg-St, Zn-St, Mn-St |
+| Staurolite | `St` | 46 | 29.5† | — | Fe-St, Mg-St, Zn-St, Mn-St |
 | Chlorite | `Chl` | 14* | 10 | — | Clin, Cham, Pnn, Nim, Mg-Sud, Fe-Sud |
 | Epidote | `Ep` | 12.5 | 8 | FeO→Fe₂O₃ | Czo, Ep, Pmn, Muk, Taw |
 | Amphibole | `Amp` | 23 | 15 | Schumacher | Tr, Act, Ed, F-Ed, Prg, F-Prg, Tsch, Rct, Win, Glau, F-Glau, Rieb, Mg-Rieb |
 | Titanite | `Ttn` | 5 | 3 | FeO→Fe₂O₃ | Ttn, Al-Ttn, Fe-Ttn, Mal, Other |
-| Chloritoid | `Cld` | 12 | 8 | Droop | Cld, Mgcld, Mncld |
+| Chloritoid | `Cld` | 6 | 4 | Droop | Cld, Mgcld, Mncld |
 | Cordierite | `Crd` | 18 | 11 | — | H₂O-Crd, Mg-Crd, Fe-Crd, Mn-Crd |
 | Ilmenite | `Ilm` | 3 | 2 | Droop | Ilm, Gk, Pph, Hem, Chr |
 | Spinel | `Spl` | 4 | 3 | Droop | Spl, Herc, Chrm, Mtc, Gahn, Frank, Jac, Ulv, Spss |
+| Magnetite | `Mag` | 4 | 3 | Droop | the spinel end-members |
+| Zircon | `Zrn` | 4 | 2 | — | Zrn, Hfn |
+| Rutile | `Rt` | 2 | 1 | — | Rt |
+| Quartz | `Qz` | 2 | 1 | — | Qz |
+| Apatite | `Ap` | — | 8‡ | — | Fap, Clap, OHap |
+| Olivine | `Ol` | 4 | 3 | — | Fo, Fa, Tep, Ca-Ol, Ni-Ol |
+| Plagioclase | `Pl` | 8 | 5 | — | An, Ab, Or |
+| K-feldspar | `Kfs` | 8 | 5 | — | An, Ab, Or |
+| Calcite | `Cc` | —‡ | 1 | — | Cc, Mgs, Sd, Rds |
+| Dolomite | `Dol` | —‡ | 2 | — | Dol, Ank, Kut |
 
 \* Chlorite uses 28-charge normalization (n_oxygens=14 effective).
+‡ Apatite, calcite and dolomite are normalised to a number of cations (`n_cations`), because their anions (OH, F, Cl, CO₃) are not all measured; F and Cl of apatite are scaled alike.
 † Staurolite's 29.5 reflects typical partial vacancy at its divalent Y-site (crystallographic maximum is 30, across T=8/M=18/Y=4).
 
-All 16 instances above are also registered in `mdb` (`from petropandas import mdb`), a
+All 25 instances above are also registered in `mdb` (`from petropandas import mdb`), a
 small lookup registry:
 
 ```python
 from petropandas import mdb
 
 list(mdb.all())  # every built-in Mineral instance
-mdb.names  # ["Garnet", "GarnetFe3", "Feldspar", ...]
-mdb.abbreviations  # ["Grt", "GrtFe3", "Fsp", ...]
+mdb.names  # ["Garnet", "Feldspar", ...]
+mdb.abbreviations  # ["Grt", "Fsp", ...]
 mdb.by_name("garnet")  # Grt (case-insensitive)
 mdb.by_abbreviation("GRT")  # Grt (case-insensitive)
-repr(mdb)  # "Mineral database (16 minerals available)"
+repr(mdb)  # "Mineral database (25 minerals available)"
 ```
 
-`mdb` only covers these 16 built-ins, not the `hpxeos` a-x phases below.
+`mdb` only covers these 25 built-ins, not the `hpxeos` a-x phases below.
 
 THERMOCALC activity-composition (a-x) solution models are available through the
 `petropandas.hpxeos` subpackage, covering three real THERMOCALC axfiles —
@@ -202,8 +215,11 @@ Chains work seamlessly: `df.oxides().moles().oxides()` roundtrips back to wt%.
 | Method | Description |
 |--------|-------------|
 | `df.bulk()` | Return cleaned copy in wt% |
-| `df.bulk.cipw()` | Simple CIPW normative mineralogy |
+| `df.bulk.cipw()` | CIPW norm (Standard Igneous Norm of Verma et al. 2003), IMA mineral symbols |
 | `df.bulk.alumina_saturation(classify=False)` | A/NK and A/CNK molar ratios; optional Shand classification |
+| `df.bulk.anhydrous()` | Drop LOI, H₂O, CO₂, S, F, Cl and renormalise to 100 wt% |
+| `df.bulk.loi_corrected()` | LOI plus oxygen gained by FeO oxidation (titrated FeO) |
+| `df.oxides.total()` / `oxygen_equivalent()` | Total with F and Cl less O ≡ F,Cl |
 | `df.bulk.oxide_ratios()` | Common ratios (Mg#, FeOT, total alkalis, K/Na, etc.) |
 | `df.bulk.fractionate(profile, fraction, *, mineral=None, order="core-to-rim")` | Subtract a fractionating mineral (volume-integrated from a radial EPMA profile) from the bulk via molar mass balance |
 | `df.bulk.TCbulk(*, system, ...)` | THERMOCALC bulk script output |
@@ -334,7 +350,7 @@ Mutations are global and persist for the session.
 
 | Criterion | What it checks |
 |-----------|----------------|
-| `analytical_total` | Oxide wt% sum vs mineral-specific ideal range |
+| `analytical_total` | Total vs mineral-specific ideal range (F + Cl − O ≡ F,Cl included for Ap, Bt, Ms, Amp) |
 | `cation_deviation` | Total APFU vs ideal cation count |
 | `charge_balance` | Total positive charge vs expected from oxygen count |
 | `fe3+_validity` | Fe³⁺ and Fe²⁺ non-negative after valence splitting |

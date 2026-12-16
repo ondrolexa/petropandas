@@ -80,7 +80,11 @@ class IlmeniteMixed(Phase):
             "capacity": 1.0,
             "priority": ["Fe{2+}", "Ti{4+}", "Mg{2+}", "Mn{2+}", "Fe{3+}"],
         },
-        {"name": "B", "capacity": 1.0, "priority": ["Fe{2+}", "Ti{4+}", "Fe{3+}"]},
+        {
+            "name": "B",
+            "capacity": 1.0,
+            "priority": ["Fe{2+}", "Ti{4+}", "Fe{3+}", "Mg{2+}", "Mn{2+}"],
+        },
     ]
 
     def site_fractions(self, composition: pd.DataFrame) -> pd.DataFrame:

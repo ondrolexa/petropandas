@@ -1,5 +1,11 @@
 # Mineral plots
 
+**You will learn** to draw profile, ternary and scatter diagrams of mineral analyses, group data, and save figures.
+
+!!! info "Background"
+    How the plot classes are organised: [Design → Input, plotting and database](../design/io-plotting-db.md#plots).
+    Their arguments: [API → plotting](../api/plotting.md).
+
 Three plot classes cover the common diagrams for mineral analyses. They share one
 pattern: configure the plot, `add()` one or more groups of samples (each becomes a
 legend entry), then `show()`, `render()` (returns the matplotlib figure and axes for
@@ -10,7 +16,7 @@ Axes are **expressions** over the DataFrame columns, evaluated by `pandas.eval()
 other column names with special characters are back-quoted.
 
 ```python
-from petropandas import Grt, Bt, Ms, Fsp, Cld, Crd, St
+from petropandas import Grt, Bt, Ms, Pl, Kfs, Cld, Crd, St
 from petropandas import ProfilePlot, ScatterPlot, TernaryPlot
 from petropandas.data import grt_profile, minerals
 
@@ -22,9 +28,9 @@ profile.head(3)
 <!-- output -->
 ``` { .text .output }
       Prp     Alm    Sps    Grs    Adr    Uvr
-0  16.169  73.689  4.543  3.696  1.903  0.000
-1  18.235  71.867  4.435  4.540  0.810  0.113
-2  18.177  71.473  4.740  4.092  1.518  0.000
+0  16.377  73.351  4.601  3.743  1.927  0.000
+1  18.334  71.715  4.459  4.565  0.814  0.113
+2  18.363  71.182  4.788  4.134  1.533  0.000
 ```
 <!-- /output -->
 
@@ -124,9 +130,9 @@ names:
 pairs = [
     ("Garnet", Grt),
     ("Biotite", Bt),
-    ("Plagioclase", Fsp),
+    ("Plagioclase", Pl),
     ("Muscovite", Ms),
-    ("K-feldspar", Fsp),
+    ("K-feldspar", Kfs),
     ("Chloritoid", Cld),
     ("Cordierite", Crd),
     ("Staurolite", St),

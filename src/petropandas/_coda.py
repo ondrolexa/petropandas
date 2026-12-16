@@ -199,6 +199,13 @@ class _CodaMixin:
             units: ``df.bulk`` only: unit of every part (``"ppm"``) or of
                 some parts (``{"S": "wt%", "Au": "ppb"}``); see
                 `petropandas._units`.
+
+        Returns:
+            DataFrame with every row summing to *kappa* (in the data's own units).
+
+        Examples:
+            >>> df.bulk.closure()
+            >>> df.oxides.closure(kappa=1.0)
         """
         p = self._coda_parts(columns, units)
         return p.tag(p.to_data(_mt.closure(p.common, kappa)))
@@ -281,6 +288,16 @@ class _CodaMixin:
             missing: ``"raise"`` (default) on zero, negative or missing
                 parts, or ``"drop_rows"`` to leave such rows out.
             columns, units: As in `closure`.
+
+        Returns:
+            DataFrame of the D clr coordinates (one per part), each row summing to 0.
+
+        Raises:
+            ValueError: If a part is zero, negative or missing and ``missing="raise"``.
+
+        Examples:
+            >>> z = df.bulk.clr()
+            >>> clr_inv(z)      # back to the closed composition
         """
         p = self._coda_parts(columns, units)
         result = _mt.clr(self._positive(p, missing))
@@ -301,6 +318,9 @@ class _CodaMixin:
             ref_part: Denominator part, dropped from the output. Default:
                 the last part.
             missing, columns, units: As in `clr`.
+
+        Returns:
+            DataFrame of D-1 coordinates ``log(x_j / x_ref)``.
         """
         p = self._coda_parts(columns, units)
         ref = p.names[-1] if ref_part is None else ref_part
@@ -365,6 +385,9 @@ class _CodaMixin:
             plus: Numerator parts.
             minus: Denominator parts.
             missing, columns, units: As in `clr`.
+
+        Returns:
+            Series with one balance per row.
         """
         p = self._coda_parts(columns, units)
         unknown = [c for c in [*plus, *minus] if c not in p.names]
@@ -427,6 +450,9 @@ class _CodaMixin:
             other: Composition (Series, or single-row DataFrame) in the same
                 units as the rows.
             missing, columns, units: As in `clr`.
+
+        Returns:
+            Series of distances, one per row (the norm of the clr difference).
         """
         p = self._coda_parts(columns, units)
         common = self._positive(p, missing)
@@ -443,6 +469,10 @@ class _CodaMixin:
         """Variation matrix t_ij = var[log(x_i/x_j)] (E&PG 2019, p. 618).
 
         Independent of the units of the parts. Arguments as in `clr`.
+
+        Returns:
+            Square DataFrame (parts by parts) of the variances of the pairwise log-ratios;
+            small values mark parts that vary together.
         """
         p = self._coda_parts(columns, units)
         return _mt.variation_matrix(self._positive(p, missing))
@@ -463,6 +493,12 @@ class _CodaMixin:
                 (E&PG 2019, eq. 8) or
                 ``"mean"`` = sum / D (Greenacre et al. 2023, eqs. 7-8).
             missing, columns, units: As in `clr`.
+
+        Returns:
+            The total variance as a float.
+
+        Raises:
+            ValueError: If ``convention`` is not ``"sum"`` or ``"mean"``.
         """
         p = self._coda_parts(columns, units)
         return _mt.total_variance(self._positive(p, missing), convention=convention)
@@ -494,6 +530,9 @@ class _CodaMixin:
         Args:
             groups: New part name -> parts to sum.
             columns, units: As in `closure`.
+
+        Returns:
+            DataFrame with the groups replaced by their sums.
         """
         p = self._coda_parts(columns, units)
         used = [c for parts in groups.values() for c in parts]
@@ -537,6 +576,9 @@ class _CodaMixin:
             kappa: Close the subcomposition to this constant; ``None``
                 (default) keeps the values.
             columns, units: As in `closure`.
+
+        Returns:
+            DataFrame with only the requested parts, in the given order.
         """
         p = self._coda_parts(columns, units)
         unknown = [c for c in parts if c not in p.names]
