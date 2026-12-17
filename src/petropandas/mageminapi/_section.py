@@ -12,15 +12,17 @@ import pandas as pd
 from petropandas.mageminapi._where import Path, Point
 
 if TYPE_CHECKING:
+    from magemin import Isopleth
+
     from petropandas.mageminapi._system import System, Unit, Where
 
-Overlays = Point | Path | Sequence[Point | Path]
+Paths = Point | Path | Sequence[Point | Path]
 
 
-def _overlay_list(overlays: Overlays) -> list[Point | Path]:
-    if isinstance(overlays, Point | Path):
-        return [overlays]
-    return list(overlays)
+def _path_list(paths: Paths) -> list[Point | Path]:
+    if isinstance(paths, Point | Path):
+        return [paths]
+    return list(paths)
 
 
 class Pseudosection:
@@ -112,135 +114,161 @@ class Pseudosection:
 
     # -- drawing --------------------------------------------------------------
 
-    def _coords(self, overlay: Point | Path) -> tuple[list[float], list[float]]:
-        """Horizontal and vertical coordinates of *overlay* on this section."""
-        filled = self._fill(overlay)
+    def _coords(self, where: Point | Path) -> tuple[list[float], list[float]]:
+        """Horizontal and vertical coordinates of *where* on this section."""
+        filled = self._fill(where)
         xname, yname = self.section.axis_names  # type: ignore[attr-defined]
         points = filled.points
         x = [getattr(p, xname) for p in points]
         y = [getattr(p, yname) for p in points]
         if None in x or None in y:
-            msg = f"{overlay} does not give both {xname} and {yname}"
+            msg = f"{where} does not give both {xname} and {yname}"
             raise ValueError(msg)
         return x, y
 
-    def plot(self, overlays: Overlays = (), **kwargs: object) -> object:
+    def plot(
+        self,
+        paths: Paths = (),
+        isopleths: Isopleth | Sequence[Isopleth] = (),
+        **kwargs: object,
+    ) -> object:
         """Draw the section with matplotlib.
 
         Args:
-            overlays: Points and paths drawn over the section.
+            paths: Points and paths drawn over the section.
+            isopleths: magemin ``Isopleth`` (one or a list) drawn under them, e.g.
+                ``mm.Isopleth("g", "mode_vol")``.
             **kwargs: As for ``magemin.Pseudosection.plot`` (``width``, ``height``,
-                ``legend``, ``title``, ``style``, ``isopleths``).
+                ``legend``, ``title``, ``style``).
 
         Returns:
             The figure; its first axes are in physical units.
 
         Raises:
-            ValueError: If an overlay does not fit the section.
+            ValueError: If a point or path does not fit the section.
+
+        Examples:
+            >>> section.plot(path, isopleths=mm.Isopleth("g", "mode_vol"))  # doctest: +SKIP
         """
-        drawn = [(o, self._coords(o)) for o in _overlay_list(overlays)]
-        figure = self.section.plot(**kwargs)  # type: ignore[attr-defined]
+        drawn = [(o, self._coords(o)) for o in _path_list(paths)]
+        figure = self.section.plot(isopleths=isopleths, **kwargs)  # type: ignore[attr-defined]
         axes = figure.axes[0]
         labelled = False
-        for overlay, (x, y) in drawn:
-            if isinstance(overlay, Point):
+        for item, (x, y) in drawn:
+            if isinstance(item, Point):
                 axes.plot(x, y, "o", color="black", zorder=5)
                 continue
             axes.plot(
                 x,
                 y,
-                color=overlay.color or "black",
-                marker=overlay.marker,
-                label=overlay.label,
+                color=item.color or "black",
+                marker=item.marker,
+                label=item.label,
                 linewidth=1.5,
                 zorder=5,
             )
-            labelled |= overlay.label is not None
+            labelled |= item.label is not None
         if labelled:
             axes.legend()
         return figure
 
-    def to_plotly(self, overlays: Overlays = (), **kwargs: object) -> object:
+    def to_plotly(
+        self,
+        paths: Paths = (),
+        isopleths: Isopleth | Sequence[Isopleth] = (),
+        **kwargs: object,
+    ) -> object:
         """The section as a plotly figure.
 
         Args:
-            overlays: Points and paths drawn over the section.
-            **kwargs: ``style`` and ``isopleths``.
+            paths: Points and paths drawn over the section.
+            isopleths: magemin ``Isopleth`` (one or a list).
+            **kwargs: ``style``.
 
         Returns:
             The figure.
         """
-        drawn = [(o, self._coords(o)) for o in _overlay_list(overlays)]
-        figure = self.section.to_plotly(**kwargs)  # type: ignore[attr-defined]
-        for overlay, (x, y) in drawn:
+        drawn = [(o, self._coords(o)) for o in _path_list(paths)]
+        figure = self.section.to_plotly(isopleths=isopleths, **kwargs)  # type: ignore[attr-defined]
+        for item, (x, y) in drawn:
             import plotly.graph_objects as go
 
-            if isinstance(overlay, Point):
+            if isinstance(item, Point):
                 trace = go.Scatter(x=x, y=y, mode="markers", marker={"color": "black"})
             else:
                 trace = go.Scatter(
                     x=x,
                     y=y,
                     mode="lines+markers",
-                    name=overlay.label or "path",
-                    line={"color": overlay.color or "black"},
+                    name=item.label or "path",
+                    line={"color": item.color or "black"},
                 )
             figure.add_trace(trace)
         return figure
 
     def save(
-        self, path: str | FilePath, overlays: Overlays = (), **kwargs: object
+        self,
+        path: str | FilePath,
+        paths: Paths = (),
+        isopleths: Isopleth | Sequence[Isopleth] = (),
+        **kwargs: object,
     ) -> None:
         """Write the section to ``.pdf``, ``.svg``, ``.png`` or ``.html``.
 
-        The interactive ``.html`` page cannot hold overlays; use
-        ``to_plotly(overlays).write_html(path)`` for those.
+        The interactive ``.html`` page holds isopleths but not points and paths; use
+        ``to_plotly(paths).write_html(path)`` for those.
 
         Args:
             path: File to write.
-            overlays: Points and paths drawn over the section.
+            paths: Points and paths drawn over the section.
+            isopleths: magemin ``Isopleth`` (one or a list).
             **kwargs: As for `plot`.
 
         Raises:
-            ValueError: For an unknown suffix, or overlays on ``.html``.
+            ValueError: For an unknown suffix, or points and paths on ``.html``.
         """
-        overlays = _overlay_list(overlays)
-        if not overlays:
-            self.section.save(path, **kwargs)  # type: ignore[attr-defined]
+        paths = _path_list(paths)
+        if not paths:
+            self.section.save(path, isopleths=isopleths, **kwargs)  # type: ignore[attr-defined]
             return
         suffix = FilePath(path).suffix.lower()
         if suffix not in (".pdf", ".svg", ".png"):
             msg = (
-                f"cannot save overlays as {suffix!r}, use .pdf, .svg or .png "
-                "(or to_plotly(overlays).write_html(path))"
+                f"cannot save points and paths as {suffix!r}, use .pdf, .svg or .png "
+                "(or to_plotly(paths).write_html(path)); isopleths alone are fine"
             )
             raise ValueError(msg)
         import matplotlib.pyplot as plt
 
-        figure = self.plot(overlays, **kwargs)
+        figure = self.plot(paths, isopleths, **kwargs)
         try:
             figure.savefig(path, dpi=300)  # type: ignore[attr-defined]
         finally:
             plt.close(figure)  # type: ignore[arg-type]
 
     def show(
-        self, overlays: Overlays = (), interactive: bool = False, **kwargs: object
+        self,
+        paths: Paths = (),
+        isopleths: Isopleth | Sequence[Isopleth] = (),
+        interactive: bool = False,
+        **kwargs: object,
     ) -> None:
         """Display the section.
 
         Args:
-            overlays: Points and paths drawn over the section.
+            paths: Points and paths drawn over the section.
+            isopleths: magemin ``Isopleth`` (one or a list).
             interactive: Show the plotly figure instead of the matplotlib one.
             **kwargs: As for `plot` or `to_plotly`.
         """
-        overlays = _overlay_list(overlays)
+        paths = _path_list(paths)
         if interactive:
-            if overlays:
-                self.to_plotly(overlays, **kwargs).show()  # type: ignore[attr-defined]
+            if paths:
+                self.to_plotly(paths, isopleths, **kwargs).show()  # type: ignore[attr-defined]
             else:
-                self.section.show(interactive=True, **kwargs)  # type: ignore[attr-defined]
+                self.section.show(interactive=True, isopleths=isopleths, **kwargs)  # type: ignore[attr-defined]
             return
         import matplotlib.pyplot as plt
 
-        self.plot(overlays, **kwargs)
+        self.plot(paths, isopleths, **kwargs)
         plt.show()

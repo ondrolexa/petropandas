@@ -5,6 +5,8 @@ repos:
           - id: check-added-large-files
           - id: check-case-conflict
           - id: check-docstring-first
+            # attribute docstrings (string after an assignment, read by mkdocstrings) are intentional here
+            exclude: ^src/petropandas/thermobaro/
           - id: check-merge-conflict
           - id: check-toml
           - id: check-yaml

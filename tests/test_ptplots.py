@@ -80,6 +80,9 @@ class TestComparePlot:
             "HodgesSpear1982",
             "GangulySaxena1984",
             "Holdaway1997",
+            "Holdaway2000",
+            "KanekoMiyano2004A",
+            "KanekoMiyano2004B",
         ]
         assert ax.get_xlabel() == "pair"
 

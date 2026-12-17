@@ -32,7 +32,12 @@ from petropandas.thermobaro import amphibole_plagioclase as ap
 from petropandas.thermobaro import fe_ti_oxides as fto
 from petropandas.thermobaro import feldspar_liquid as fl
 from petropandas.thermobaro import garnet_biotite as gb
+from petropandas.thermobaro import garnet_biotite_barometers as gbb
 from petropandas.thermobaro import garnet_clinopyroxene as gc
+from petropandas.thermobaro import garnet_cordierite as gcrd
+from petropandas.thermobaro import garnet_hornblende_barometers as gh_
+from petropandas.thermobaro import garnet_muscovite as gms
+from petropandas.thermobaro import garnet_orthopyroxene as go
 from petropandas.thermobaro import olivine_liquid as ol
 from petropandas.thermobaro import pyroxene as px
 from petropandas.thermobaro import pyroxene_liquid as pl
@@ -1272,6 +1277,11 @@ class TestRegistry:
                 amphibole_liquid,
                 solution_models,
                 feldspar_ternary,
+                go,
+                gh_,
+                gcrd,
+                gbb,
+                gms,
             )
         )
         assert len(registry) == n
@@ -1309,6 +1319,13 @@ class TestRegistry:
             "Zrn-saturation",
             "Ap-saturation",
             "Ti-in-biotite",
+            "Grt-Opx",
+            "Grt-Opx-Pl-Qz",
+            "Grt-Hbl-Pl-Qz",
+            "Grt-Crd",
+            "Grt-Bt-Pl-Qz",
+            "Grt-Ms",
+            "Grt-Ms-Pl-Qz",
         ]
 
     def test_by_method_returns_every_calibration(self) -> None:

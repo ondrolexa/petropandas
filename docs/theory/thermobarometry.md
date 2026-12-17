@@ -12,8 +12,8 @@ Units: contents in ppm by weight, pressure in kbar, temperature in °C. All cali
 
 | Kind | Reaction | Typical form |
 |------|----------|--------------|
-| **Exchange** (Grt-Bt, Grt-Cpx, Mt-Ilm, Amp-Pl, …) | components swap between two phases, $\Delta V \approx 0$ | $T = \dfrac{\Delta H + P\,\Delta V}{\Delta S - R\ln K}$ |
-| **Net-transfer** (GASP, Opx-Cpx-P) | a reaction creates and destroys phases; strongly pressure-dependent | $P = \dfrac{-\Delta H + T\,\Delta S - RT\ln K}{\Delta V}$ |
+| **Exchange** (Grt-Bt, Grt-Cpx, Grt-Opx, Grt-Crd, Grt-Ms, Mt-Ilm, Amp-Pl, …) | components swap between two phases, $\Delta V \approx 0$ | $T = \dfrac{\Delta H + P\,\Delta V}{\Delta S - R\ln K}$ |
+| **Net-transfer** (GASP, Opx-Cpx-P, Grt-Opx-Pl-Qz, Grt-Hbl-Pl-Qz, Grt-Bt-Pl-Qz, Grt-Ms-Pl-Qz) | a reaction creates and destroys phases; strongly pressure-dependent | $P = \dfrac{-\Delta H + T\,\Delta S - RT\ln K}{\Delta V}$ |
 | **Solvus** (two-pyroxene, two-feldspar, Cc-Dol) | partitioning of a component across a miscibility gap | as exchange, with non-ideal mixing terms |
 | **Trace-element** (Ti-in-zircon, Zr-in-rutile, …) | solubility of a trace component in a buffered host | $\log c = A - \dfrac{B + C\,P}{T} - \log a_\mathrm{buffer}$ |
 | **Saturation** (Zrn, Ap) | a melt saturated in an accessory mineral | content of the melt as a function of $T$ and composition $M$ |

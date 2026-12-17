@@ -24,8 +24,8 @@ print(tb.registry.default("Grt-Bt").name)
 
 <!-- output -->
 ``` { .text .output }
-86 calibrations of 33 methods
-['FerrySpear1978', 'HodgesSpear1982', 'GangulySaxena1984', 'Holdaway1997']
+103 calibrations of 40 methods
+['FerrySpear1978', 'HodgesSpear1982', 'GangulySaxena1984', 'Holdaway1997', 'Holdaway2000', 'KanekoMiyano2004A', 'KanekoMiyano2004B']
 FerrySpear1978
 ```
 <!-- /output -->
@@ -154,11 +154,17 @@ tb.compare("Grt-Bt", {"grt": grt, "bt": bt}, pressure_kbar=5.0).xs("T_C", axis=1
 
 <!-- output -->
 ``` { .text .output }
-calibration  FerrySpear1978  HodgesSpear1982  GangulySaxena1984  Holdaway1997
+calibration  FerrySpear1978  HodgesSpear1982  GangulySaxena1984  Holdaway1997  Holdaway2000  \
 pair
-0                     569.0            586.0              565.0         600.0
-1                     534.0            552.0              536.0         587.0
-2                     572.0            590.0              564.0         602.0
+0                     569.0            586.0              565.0         600.0         602.0
+1                     534.0            552.0              536.0         587.0         581.0
+2                     572.0            590.0              564.0         602.0         603.0
+
+calibration  KanekoMiyano2004A  KanekoMiyano2004B
+pair
+0                        601.0              600.0
+1                        580.0              579.0
+2                        603.0              602.0
 ```
 <!-- /output -->
 
@@ -182,6 +188,9 @@ pair
 0            Grt-Bt    HodgesSpear1982  586.0      True
 0            Grt-Bt  GangulySaxena1984  565.0      True
 0            Grt-Bt       Holdaway1997  600.0      True
+0            Grt-Bt       Holdaway2000  602.0      True
+0            Grt-Bt  KanekoMiyano2004A  601.0     False
+0            Grt-Bt  KanekoMiyano2004B  600.0     False
 0     Ti-in-biotite      HenryEtAl2005  523.0      True
 ```
 <!-- /output -->
@@ -293,7 +302,7 @@ The second melt (a basalt, M = 3.3) is outside the calibration of both zircon eq
 
 ## 7. Solution-model thermobarometers
 
-Calibrations from solution models (garnet-hornblende, olivine-spinel, calcite-dolomite, two feldspars, GASP) work like the
+Calibrations from solution models (garnet-hornblende, garnet-orthopyroxene, olivine-spinel, calcite-dolomite, two feldspars, GASP, garnet-mica) work like the
 others, taking a component table or the phases by role. Calcite-dolomite from the Mg and Fe of calcite:
 
 ```python
@@ -311,6 +320,44 @@ sm.AnovitzEssene1987.temperature(cc)[["T_C", "in_range"]].round(0)
 2  674.0      True
 ```
 <!-- /output -->
+
+Net-transfer barometers need a temperature, and several of them take three phases. Garnet-hornblende-plagioclase-quartz
+(Kohn and Spear 1990) from two of the garnet amphibolites of the paper (Table 2), each with its own temperature:
+
+```python
+from petropandas.thermobaro import garnet_hornblende_barometers as gh
+
+ox = ["SiO2", "Al2O3", "TiO2", "MgO", "FeO", "MnO", "CaO", "Na2O", "K2O"]
+grt = pd.DataFrame(
+    [[38.42, 21.93, 0.0, 4.35, 28.75, 3.38, 4.78, 0.0, 0.0], [38.34, 22.02, 0.0, 3.30, 28.84, 2.83, 7.03, 0.0, 0.0]],
+    columns=ox, index=["CD-301G", "BP-3A"],
+)
+amp = pd.DataFrame(
+    [[42.44, 19.48, 0.42, 8.94, 13.99, 0.30, 10.66, 2.10, 0.35], [43.82, 14.98, 0.70, 9.03, 16.84, 0.26, 11.25, 1.25, 0.64]],
+    columns=ox, index=["CD-301G", "BP-3A"],
+)
+pl = pd.DataFrame(  # X_An 0.345 and 0.268
+    [[59.58, 25.61, 0.0, 0.0, 0.0, 0.0, 7.23, 7.58, 0.0], [61.59, 24.25, 0.0, 0.0, 0.0, 0.0, 5.64, 8.51, 0.0]],
+    columns=ox, index=["CD-301G", "BP-3A"],
+)
+temperature = pd.Series([575.0, 600.0], index=grt.index)
+pd.DataFrame(
+    {c.name: c.pressure(grt=grt, amp=amp, pl=pl, temperature_c=temperature)["P_kbar"] for c in gh.CALIBRATIONS}
+).round(1)
+```
+
+<!-- output -->
+``` { .text .output }
+         KohnSpear1990Mg  KohnSpear1990Fe
+CD-301G              7.3              7.2
+BP-3A                8.7              8.8
+```
+<!-- /output -->
+
+The Mg and Fe reactions agree within 0.1 kbar here; the printed pressures of the paper (7.5 and 9.0 kbar) come from other
+equilibria and scatter by 0.3-0.4 kbar around the equation. The garnet-biotite and garnet-muscovite families of
+Holdaway (2000), Kaneko and Miyano (2004), Wu et al. (2004) and Wu and Zhao (2006) are used the same way, and
+`tb.solve_pt(WuZhao2006A, WuZhao2006MgA, grt=g, ms=m, pl=p)` couples the muscovite thermometer with its barometer.
 
 ## 8. Plots
 

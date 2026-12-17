@@ -16,7 +16,12 @@ from petropandas.thermobaro import (
     feldspar_liquid,
     feldspar_ternary,
     garnet_biotite,
+    garnet_biotite_barometers,
     garnet_clinopyroxene,
+    garnet_cordierite,
+    garnet_hornblende_barometers,
+    garnet_muscovite,
+    garnet_orthopyroxene,
     olivine_liquid,
     pyroxene,
     pyroxene_liquid,
@@ -62,6 +67,13 @@ _COMPOSITION = {
     "Ol-Liq": list(olivine_liquid.LIQUID_COLUMNS),
     "Opx-Liq": ["MgO", "FeO", "Na2O", "K2O"],
     "Grt-Hbl": list(solution_models.GRT_HBL_COLUMNS),
+    "Grt-Opx": list(garnet_orthopyroxene.GRT_OPX_COLUMNS),
+    "Grt-Crd": list(garnet_cordierite.COLUMNS),
+    "Grt-Bt-Pl-Qz": list(garnet_biotite_barometers.COLUMNS),
+    "Grt-Ms": list(garnet_muscovite.GM_COLUMNS),
+    "Grt-Ms-Pl-Qz": list(garnet_muscovite.GMPQ_COLUMNS),
+    "Grt-Opx-Pl-Qz": list(garnet_orthopyroxene.GRT_OPX_PL_COLUMNS),
+    "Grt-Hbl-Pl-Qz": list(garnet_hornblende_barometers.COLUMNS),
     "Ol-Sp": list(solution_models.OL_SP_COLUMNS),
     "Cc-Dol": list(solution_models.CC_COLUMNS),
     "Sd-Ank": list(solution_models.SD_ANK_COLUMNS),
@@ -77,7 +89,7 @@ _COMPOSITION = {
 
 
 #: columns that only some calibrations of a method take; passed when the case has them
-_OPTIONAL_COLUMNS = ("opx_AlIV", "SiO2", "pl_Cn", "afs_Cn")
+_OPTIONAL_COLUMNS = ("opx_AlIV", "SiO2", "pl_Cn", "afs_Cn", "bt_Fe3")
 
 
 def _parse_options(text: object) -> dict[str, Any]:

@@ -174,7 +174,7 @@ or `"publication"` for figures.
 
 ```python
 section = s.pt(P=(3, 10), T=(450, 700), quality="draft")
-section.plot(overlays=[path], legend="right")
+section.plot(paths=path, legend="right")
 plt.show()
 ```
 
@@ -201,8 +201,29 @@ field
 ```
 <!-- /output -->
 
-Isopleths are those of magemin: `section.plot(isopleths=mm.Isopleth("g", "mode_vol"))`. `save()` writes PDF, SVG,
-PNG or an interactive HTML page, and `section.section` is the `magemin.Pseudosection` itself.
+Isopleths are those of magemin and go in `isopleths=`, one or a list. `quantity` is `"mode"`, `"mode_vol"` or
+`"mode_wt"`, an end-member (`"em:an"`), a site fraction (`"sf:xMgX"`), `"apfu:Si"`, `"mg#"`, or, for the whole rock
+(no phase), an attribute such as `"rho"`; `n=`, `value=` or `between=` choose the levels.
+
+```python
+section.plot(
+    paths=path,
+    isopleths=[
+        mm.Isopleth("g", "mode_vol", n=4),
+        mm.Isopleth("pl", "em:an", linestyle="--"),
+    ],
+    legend="right",
+)
+plt.show()
+```
+
+<!-- output -->
+
+![P-T pseudosection (mp)](../images/tutorials/magemin-3.png)
+<!-- /output -->
+
+`save()` writes PDF, SVG, PNG or an interactive HTML page (which holds isopleths but not points and paths; use
+`to_plotly(paths).write_html()` for those), and `section.section` is the `magemin.Pseudosection` itself.
 
 ## 5. Compositional sections
 
@@ -224,7 +245,13 @@ P_kbar T_C   X
 ```
 <!-- /output -->
 
-<!-- no-exec -->
 ```python
-s2.tx(P=8, T=(450, 700)).plot(mm.Path(T=[500, 650], X=[0.2, 0.8]))
+tx = s2.tx(P=8, T=(450, 700), quality="draft")
+tx.plot(paths=mm.Path(T=[500, 650], X=[0.2, 0.8]), legend="right")
+plt.show()
 ```
+
+<!-- output -->
+
+![T-X pseudosection (mp), P = 8 kbar](../images/tutorials/magemin-4.png)
+<!-- /output -->

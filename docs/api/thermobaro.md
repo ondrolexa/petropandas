@@ -156,3 +156,34 @@ listed, with ranges and references, on [Theory → Calibrations](../theory/calib
 ### Solution-model thermobarometers
 
 ::: petropandas.thermobaro.solution_models.SolutionCalibration
+
+### Garnet thermobarometers
+
+Each module below holds the calibration objects of one family, with the equation, inputs, required arguments and
+benchmark status of every calibration; they share the activity models documented under *Activity models*. Pairs of
+a thermometer and a barometer are solved together with
+[`solve_pt`][petropandas.thermobaro._solve.solve_pt].
+
+::: petropandas.thermobaro.garnet_orthopyroxene
+
+::: petropandas.thermobaro.garnet_hornblende_barometers
+
+::: petropandas.thermobaro.garnet_cordierite
+
+::: petropandas.thermobaro.garnet_biotite_barometers
+
+::: petropandas.thermobaro.garnet_muscovite
+
+Holdaway (2000) and Kaneko and Miyano (2004) are further garnet-biotite calibrations, next to those of
+[`GrtBtCalibration`][petropandas.thermobaro.garnet_biotite.GrtBtCalibration]:
+
+::: petropandas.thermobaro.garnet_biotite
+    options:
+      members:
+        - Holdaway2000
+        - KanekoMiyano2004A
+        - KanekoMiyano2004B
+
+#### Activity models
+
+::: petropandas.thermobaro._activities

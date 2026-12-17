@@ -18,8 +18,8 @@ New to petropandas? Do the [Quickstart](../getting-started/quickstart.md) first.
 | quantify gains and losses (isocon, Gresens) | [Mass balance](mass-balance.md) |
 | average, transform and compare compositions properly | [Compositional data](compositional-data.md) |
 | estimate temperature and pressure | [Thermobarometry](thermobarometry.md) |
-| read and write a PetroDB server | [PetroDB database](database.md) |
 | compute equilibrium assemblages and pseudosections | [Equilibria with MAGEMin](magemin.md) |
+| read and write a PetroDB server | [PetroDB database](database.md) |
 
 Suggested order for microprobe users: Basic usage → Mineral recalculations → Mineral plots → Thermobarometry.
 For whole-rock users: Basic usage → Bulk rock → Compositional data → Mass balance.

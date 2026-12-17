@@ -91,6 +91,9 @@ FerrySpear1978     569.0  534.0  572.0  544.0
 HodgesSpear1982    586.0  552.0  590.0  560.0
 GangulySaxena1984  565.0  536.0  564.0  542.0
 Holdaway1997       600.0  587.0  602.0  590.0
+Holdaway2000       602.0  581.0  603.0  586.0
+KanekoMiyano2004A  601.0  580.0  603.0  585.0
+KanekoMiyano2004B  600.0  579.0  602.0  584.0
 ```
 <!-- /output -->
 
@@ -131,7 +134,7 @@ Mineral chemistry
     stoichiometry score that flags bad analyses. [Mineral recalculations](tutorials/mineral-recalculations.md)
 
 Thermobarometry
-:   86 calibrations named after their papers, with range flags and more than 800 benchmark cases
+:   more than 100 calibrations named after their papers, with range flags and more than 800 benchmark cases
     from the literature. [Calibrations](theory/calibrations.md)
 
 Phase equilibria

@@ -68,6 +68,9 @@ Temperature from the Fe-Mg (or Fe-Ti, edenite-tremolite) exchange between two co
 | Grt-Bt | `HodgesSpear1982` | `grt`, `bt` | T (needs P) | — | — | Hodges and Spear 1982, Am. Mineral. 67, 1118-1134, equilibrium 1* |
 | Grt-Bt | `GangulySaxena1984` | `grt`, `bt` | T (needs P) | — | — | Ganguly and Saxena 1984, Am. Mineral. 69, 88-97, eq. 12-14 |
 | Grt-Bt | `Holdaway1997` | `grt`, `bt` | T (needs P) | 575–950 | — | Holdaway et al. 1997, Am. Mineral. 82, 582-595, eq. 10 (preferred set of Tables 2, 3 and 5) |
+| Grt-Bt | `Holdaway2000` | `grt`, `bt` | T (needs P) | — | — | Holdaway 2000, Am. Mineral. 85, 881-892, model 5AV (Table 3), closed form of the workbook of Wu et al. 2004 |
+| Grt-Bt | `KanekoMiyano2004A` | `grt`, `bt` | T (needs P) | 550–950 | 2.07–6 | Kaneko and Miyano 2004, Lithos 73, 255-269 and erratum Lithos 86, 347, eq. 10a (Case A, Fe2+ of biotite) |
+| Grt-Bt | `KanekoMiyano2004B` | `grt`, `bt` | T (needs P) | 550–950 | 2.07–6 | Kaneko and Miyano 2004, Lithos 73, 255-269 and erratum Lithos 86, 347, eq. 10b (Case B, Fe2+ + Fe3+ of biotite) |
 | Grt-Cpx | `EllisGreen1979` ★ | `grt`, `cpx` | T (needs P) | 750–1300 | 15–30 | Ellis and Green 1979, Contrib. Mineral. Petrol. 71, 13-22, eq. 9 |
 | Grt-Cpx | `Powell1985` | `grt`, `cpx` | T (needs P) | 700–1500 | — | Powell 1985, J. metamorphic Geol. 3, 231-243, eq. 17 |
 | Grt-Cpx | `Krogh1988` | `grt`, `cpx` | T (needs P) | 600–1300 | 20–40 | Krogh 1988, Contrib. Mineral. Petrol. 99, 44-48, eq. 14 |
@@ -80,6 +83,10 @@ Temperature from the Fe-Mg (or Fe-Ti, edenite-tremolite) exchange between two co
 | Grt-Hbl | `GrahamPowell1984` ★ | `grt`, `amp` | T | ≤ 850 | — | Graham and Powell 1984, J. metamorphic Geol. 2, 13-31, eq. 7 |
 | Ol-Sp | `Fabries1979` ★ | `ol`, `sp` | T | 700–1200 | — | Fabries 1979, Contrib. Mineral. Petrol. 69, 329-336, eq. 17 |
 | Sd-Ank | `AnovitzEssene1987SdAnk` ★ | `sd`, `ank` | T | 250–550 | — | Anovitz and Essene 1987, J. Petrol. 28, 389-414, eq. 32 (p. 410) |
+| Grt-Opx | `Harley1984` ★ | `grt`, `opx` | T (needs P) | 800–1200 | 5–30 | Harley 1984, Contrib. Mineral. Petrol. 86, 359-373, eq. 11 (experiments in CFMAS) |
+| Grt-Crd | `KanekoMiyano2004` ★ | `grt`, `crd` | T (needs P) | 650–1050 | 4–12 | Kaneko and Miyano 2004, Lithos 73, 255-269, eq. 13 (garnet terms A5-A7 used once) |
+| Grt-Ms | `WuZhao2006A` ★ | `grt`, `ms` | T (needs P) | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 11a (closed form of the authors' spreadsheet), model A |
+| Grt-Ms | `WuZhao2006B` | `grt`, `ms` | T (needs P) | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 11b (closed form of the authors' spreadsheet), model B |
 
 ## Solvus thermometers
 
@@ -114,6 +121,16 @@ Pressure from a reaction that transfers mass between phases, such as the GASP eq
 | Opx-Cpx-P | `Putirka2008Eq39` ★ | `opx`, `cpx` | P | — | — | Putirka 2008, Rev. Mineral. Geochem. 69, 61-120, eq. 39 (p. 96) |
 | GASP | `HodgesSpear1982` ★ | `grt`, `pl` | P | — | — | Hodges and Spear 1982, Am. Mineral. 67, 1118-1134, equilibrium 2* (Newton and Haselton 1981 form), eqs. 10, 13 |
 | GASP | `NewtonHaselton1981` | `grt`, `pl` | P | — | — | Newton and Haselton 1981, in Thermodynamics of Minerals and Melts, Springer, 131-147, eqs. 2, 3, 7, 9, 10 |
+| Grt-Opx-Pl-Qz | `PerkinsChipera1985Mg` ★ | `grt`, `opx`, `pl` | P | — | — | Perkins and Chipera 1985, Contrib. Mineral. Petrol. 89, 69-80, eq. 16 (En-Py reaction) |
+| Grt-Opx-Pl-Qz | `PerkinsChipera1985Fe` | `grt`, `opx`, `pl` | P | — | — | Perkins and Chipera 1985, Contrib. Mineral. Petrol. 89, 69-80, eq. 17 (Fs-Alm reaction) |
+| Grt-Hbl-Pl-Qz | `KohnSpear1990Mg` ★ | `grt`, `amp`, `pl` | P | 500–800 | 2.5–13 | Kohn and Spear 1990, Am. Mineral. 75, 89-96, Table 4 (Mg reaction) |
+| Grt-Hbl-Pl-Qz | `KohnSpear1990Fe` | `grt`, `amp`, `pl` | P | 500–800 | 2.5–13 | Kohn and Spear 1990, Am. Mineral. 75, 89-96, Table 4 (Fe reaction) |
+| Grt-Bt-Pl-Qz | `WuEtAl2004Mg` ★ | `grt`, `bt`, `pl` | P | 515–878 | 1–11.4 | Wu, Zhang and Ren 2004, J. Metamorph. Geol. 22, 559-573, eq. 16, P(1), Mg reaction (closed form of the authors' spreadsheet) |
+| Grt-Bt-Pl-Qz | `WuEtAl2004Fe` | `grt`, `bt`, `pl` | P | 515–878 | 1–11.4 | Wu, Zhang and Ren 2004, J. Metamorph. Geol. 22, 559-573, eq. 17, P(2), Fe reaction (closed form of the authors' spreadsheet) |
+| Grt-Ms-Pl-Qz | `WuZhao2006MgA` ★ | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12a (Mg reaction) (closed form of the authors' spreadsheet), model A |
+| Grt-Ms-Pl-Qz | `WuZhao2006FeA` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12b (Fe reaction) (closed form of the authors' spreadsheet), model A |
+| Grt-Ms-Pl-Qz | `WuZhao2006MgB` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12c (Mg reaction) (closed form of the authors' spreadsheet), model B |
+| Grt-Ms-Pl-Qz | `WuZhao2006FeB` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12d (Fe reaction) (closed form of the authors' spreadsheet), model B |
 
 ## Single-phase thermobarometers
 

@@ -274,11 +274,6 @@ class TestSystem:
         assert asm.loc["g", "apfu:Si"] == pytest.approx(3.0, abs=1e-3)
         assert asm.loc["g", "sf:xMgX"] > 0
 
-
-@pytest.fixture(scope="module")
-def section(system):
-    return system.pt(P=(4, 9), T=(550, 650), quality="draft")
-
     @pytest.mark.parametrize(
         ("phase", "mineral"), [("g", "TC_g"), ("mu", "TC_mu"), ("bi", "Ms")]
     )
@@ -296,6 +291,11 @@ def section(system):
             )
 
 
+@pytest.fixture(scope="module")
+def section(system):
+    return system.pt(P=(4, 9), T=(550, 650), quality="draft")
+
+
 class TestSection:
     def test_fields(self, section):
         assert section.kind == "PT"
@@ -306,7 +306,7 @@ class TestSection:
         point = mm.Point(8, 640)
         pd.testing.assert_frame_equal(section.calculate(point), system.calculate(point))
 
-    def test_overlay(self, section, path, tmp_path):
+    def test_paths(self, section, path, tmp_path):
         import matplotlib.pyplot as plt
 
         figure = section.plot([path, mm.Point(6, 600)])
@@ -314,11 +314,32 @@ class TestSection:
         np.testing.assert_allclose(lines[-2].get_xdata(), path.T)
         np.testing.assert_allclose(lines[-2].get_ydata(), path.P)
         plt.close(figure)
-        section.save(tmp_path / "s.png", overlays=path)
+        section.save(tmp_path / "s.png", paths=path)
         assert (tmp_path / "s.png").stat().st_size > 0
         assert len(section.to_plotly(path).data) > 0
         with pytest.raises(ValueError, match="write_html"):
-            section.save(tmp_path / "s.html", overlays=path)
+            section.save(tmp_path / "s.html", paths=path)
+
+    @pytest.mark.filterwarnings("ignore:FigureCanvasAgg")
+    def test_isopleths(self, section, path, tmp_path):
+        import matplotlib.pyplot as plt
+
+        iso = mm.Isopleth("g", "mode_vol", n=3)
+        plain = section.plot(path)
+        figure = section.plot(path, isopleths=iso)
+        assert len(figure.axes[0].get_children()) > len(plain.axes[0].get_children())
+        np.testing.assert_allclose(figure.axes[0].get_lines()[-1].get_xdata(), path.T)
+        plt.close(plain)
+        plt.close(figure)
+        assert len(section.to_plotly(isopleths=iso).data) > len(
+            section.to_plotly().data
+        )
+        section.save(tmp_path / "s.html", isopleths=iso)
+        assert (tmp_path / "s.html").stat().st_size > 0
+        with pytest.raises(ValueError, match="write_html"):
+            section.save(tmp_path / "s.html", paths=path, isopleths=iso)
+        section.show(path, isopleths=iso)
+        plt.close("all")
 
     def test_px(self, system):
         import matplotlib.pyplot as plt

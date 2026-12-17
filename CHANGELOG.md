@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **More thermobarometers** (17 calibrations, 7 methods; all reproduce their benchmark cases, 539 new rows in `data.thermobaro_benchmarks`):
+  - **Grt-Opx** `Harley1984` (eq. 11, Fe-Mg exchange, needs `pressure_kbar`); **Grt-Opx-Pl-Qz** `PerkinsChipera1985Mg`/`Fe` (eqs. 16 and 17, at `temperature_c`);
+  - **Grt-Hbl-Pl-Qz** `KohnSpear1990Mg`/`Fe` (amphibole Fe³⁺ by the minimum estimate, garnet all Fe²⁺);
+  - **Grt-Bt** `Holdaway2000` (model 5AV; `entropy_al=` gives the workbook's 280.396 instead of Table 3's 280.306), `KanekoMiyano2004A`/`B` (eqs. 10a/10b with the erratum factor 3) and **Grt-Crd** `KanekoMiyano2004` (eq. 13);
+  - **Grt-Bt-Pl-Qz** `WuEtAl2004Mg`/`Fe`, **Grt-Ms** `WuZhao2006A`/`B` and **Grt-Ms-Pl-Qz** `WuZhao2006MgA`/`FeA`/`MgB`/`FeB`: the closed forms of the authors' spreadsheets, which the papers do not print with compositions; `tb.solve_pt(WuZhao2006A, WuZhao2006MgA, ...)` couples the GM thermometer with a GMPQ barometer
+- **MAGEMin isopleths:** `Pseudosection.plot()`, `to_plotly()`, `save()` and `show()` take `isopleths=` (magemin `Isopleth`, one or a list), also for the interactive `.html`; the point and path argument `overlays` is now `paths`
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

@@ -17,6 +17,10 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
+from petropandas.thermobaro._activities import (
+    holdaway_garnet_polynomials,
+    kaneko_miyano_margules,
+)
 from petropandas.thermobaro._base import (
     Calibration,
     MethodSpec,
@@ -179,6 +183,13 @@ class GrtBtCalibration(Calibration):
         b = {
             k: data[f"bt_{k}"].to_numpy(dtype=float) for k in ("Fe", "Mg", "Ti", "AlVI")
         }
+        b[
+            "Fe3"
+        ] = (  # only Kaneko and Miyano (2004) use it; zero where the table has none
+            data["bt_Fe3"].to_numpy(dtype=float)
+            if "bt_Fe3" in data.columns
+            else np.zeros(len(data))
+        )
         with np.errstate(divide="ignore", invalid="ignore"):
             t_k = self._temperature_k(g, b, p, **options)
             ok = self._composition_ok(g, b)
@@ -486,6 +497,164 @@ class _Holdaway(GrtBtCalibration):
         return (xg >= 0.23) & (xg <= 0.95) & (xb >= 0.17) & (xb <= 0.78)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Holdaway 2000 and Kaneko and Miyano 2004 (AV garnet model)
+# ---------------------------------------------------------------------------------------------------------------
+def _av_minerals() -> dict[str, Any]:
+    """Garnet with 3 % and biotite with 11.6 % of the iron as Fe3+, biotite on 11 oxygens (the workbook of Wu et al. 2004)."""
+    import petropandas
+
+    return {
+        "grt": petropandas.Grt.variant(fe3=0.03),
+        "bt": petropandas.Bt.variant(n_oxygens=11, fe3=0.116),
+    }
+
+
+def _av_table(frames: dict, minerals: dict) -> pd.DataFrame:
+    """Garnet (12 O) and biotite (11 O) cations: Fe2+ after the Fe3+ split, Fe3+ of biotite, Al(VI) = Al - (4 - Si)."""
+    g = frames["grt"].mineral.formula(minerals["grt"]).ions
+    b = frames["bt"].mineral.formula(minerals["bt"]).ions
+
+    def col(df: pd.DataFrame, name: str) -> np.ndarray:
+        return (
+            df[name].to_numpy(dtype=float) if name in df.columns else np.zeros(len(df))
+        )
+
+    return pd.DataFrame(
+        {
+            "grt_Fe": col(g, "Fe{2+}"),
+            "grt_Mg": col(g, "Mg{2+}"),
+            "grt_Mn": col(g, "Mn{2+}"),
+            "grt_Ca": col(g, "Ca{2+}"),
+            "bt_Fe": col(b, "Fe{2+}"),
+            "bt_Mg": col(b, "Mg{2+}"),
+            "bt_Ti": col(b, "Ti{4+}"),
+            "bt_AlVI": np.clip(col(b, "Al{3+}") - (4.0 - col(b, "Si{4+}")), 0.0, None),
+            "bt_Fe3": col(b, "Fe{3+}"),
+        },
+        index=frames["grt"].index,
+    )
+
+
+AV_SPEC = MethodSpec(
+    roles=(Role("grt", "Grt"), Role("bt", "Bt")),
+    build=_av_table,
+    defaults=_av_minerals,
+)
+
+
+@dataclass(frozen=True)
+class _Holdaway2000(GrtBtCalibration):
+    """Holdaway (2000) model 5AV, in the closed form of the workbook of Wu et al. (2004), T in K:
+
+    ``T = [40198 + (0.295 - (Fb - Mb)) P - (Fc - Mc) + 22998 (X_Mg - X_Fe) + 245559 X_Al + 310990 X_Ti] /
+    [7.802 + 3 R ln K_D + (Fa - Ma) + 17.396 (X_Mg - X_Fe) + dS_Al X_Al + 370.39 X_Ti]``, with P in bar, R = 8.3144,
+    ``K_D = (Fe/Mg)grt / (Fe/Mg)bt``, biotite fractions of Fe2+, Mg, Al(VI) and Ti over their sum, and the AV garnet
+    polynomials ``F*`` and ``M*`` of ``holdaway_garnet_polynomials``. Table 3 prints ``dS_Al = 280.306`` J/K
+    (``entropy_al``, the default); the workbook has 280.396, which moves the temperature by about 0.1 C.
+    """
+
+    spec: ClassVar[MethodSpec | None] = AV_SPEC
+    options: ClassVar[tuple[str, ...]] = ("entropy_al",)
+
+    def _temperature_k(
+        self,
+        g: dict[str, np.ndarray],
+        b: dict[str, np.ndarray],
+        p_kbar: np.ndarray,
+        entropy_al: float = 280.306,
+        **options: Any,
+    ) -> np.ndarray:
+        tot = g["Fe"] + g["Mg"] + g["Mn"] + g["Ca"]
+        alm, pyr, gro, sps = g["Fe"] / tot, g["Mg"] / tot, g["Ca"] / tot, g["Mn"] / tot
+        poly = holdaway_garnet_polynomials(alm, pyr, gro, sps)
+        s = b["Fe"] + b["Mg"] + b["AlVI"] + b["Ti"]
+        x_fe, x_mg, x_al, x_ti = b["Fe"] / s, b["Mg"] / s, b["AlVI"] / s, b["Ti"] / s
+        p_bar = np.asarray(p_kbar, dtype=float) * 1000.0
+        num = (
+            40198.0
+            + (0.295 - (poly["Feb"] - poly["Mgb"])) * p_bar
+            - (poly["Fec"] - poly["Mgc"])
+            + 22998.0 * (x_mg - x_fe)
+            + 245559.0 * x_al
+            + 310990.0 * x_ti
+        )
+        den = (
+            7.802
+            + 3.0 * 8.3144 * np.log((alm / pyr) / (x_fe / x_mg))
+            + (poly["Fea"] - poly["Mga"])
+            + 17.396 * (x_mg - x_fe)
+            + entropy_al * x_al
+            + 370.39 * x_ti
+        )
+        return num / den
+
+
+@dataclass(frozen=True)
+class _KanekoMiyano(GrtBtCalibration):
+    """Kaneko and Miyano (2004) eq. 10a (``case="A"``, Fe2+ of biotite) and 10b (``case="B"``, all Fe of biotite), T in K:
+
+    ``T = [c0 + (-0.295 + 3 W_V)(P - 1) + 3 W_H + c1 (X_Mg - X_Fe) + c2 X_Al - 310990 X_Ti] /
+    [c3 - 3 R ln K_D + 3 W_S + c4 (X_Mg - X_Fe) + c5 X_Al - 370.39 X_Ti]``, P in bar, R = 8.31441.
+
+    The garnet terms ``W_H``, ``W_S``, ``W_V`` are the quadratics A5-A7 per cation site, and the factor 3 is
+    the erratum (Lithos 86, 347), without which the temperatures are 32-47 C too low. Biotite fractions are
+    those of the five components Fe3+, Fe2+, Mg, Al(VI) and Ti over their sum (0.98-1.01 in the paper's
+    appendices); case B counts Fe3+ as Fe.
+    """
+
+    case: str = "A"
+    spec: ClassVar[MethodSpec | None] = AV_SPEC
+    options: ClassVar[tuple[str, ...]] = ()
+
+    _CONSTANTS: ClassVar[dict[str, tuple[float, ...]]] = {
+        "A": (-37612.9, -16234.6, -262165.9, -5.160, -12.066, -300.664),
+        "B": (-38889.9, -15667.5, -256595.2, -7.880, -12.238, -309.871),
+    }
+
+    def _temperature_k(
+        self,
+        g: dict[str, np.ndarray],
+        b: dict[str, np.ndarray],
+        p_kbar: np.ndarray,
+        **options: Any,
+    ) -> np.ndarray:
+        tot = g["Fe"] + g["Mg"] + g["Mn"] + g["Ca"]
+        x_g = {k: g[k] / tot for k in ("Fe", "Mg", "Mn", "Ca")}
+        w_h, w_s, w_v = kaneko_miyano_margules(
+            x_g["Ca"], x_g["Mg"], x_g["Fe"], x_g["Mn"]
+        )
+        fe_b = b["Fe"] + (b["Fe3"] if self.case == "B" else 0.0)
+        s = b["Fe3"] + b["Fe"] + b["Mg"] + b["AlVI"] + b["Ti"]
+        x_fe, x_mg, x_al, x_ti = fe_b / s, b["Mg"] / s, b["AlVI"] / s, b["Ti"] / s
+        k_d = (g["Fe"] / g["Mg"]) * (x_mg / x_fe)
+        c = self._CONSTANTS[self.case]
+        p_bar = np.asarray(p_kbar, dtype=float) * 1000.0
+        num = (
+            c[0]
+            + (-0.295 + 3.0 * w_v) * (p_bar - 1.0)
+            + 3.0 * w_h
+            + c[1] * (x_mg - x_fe)
+            + c[2] * x_al
+            - 310990.0 * x_ti
+        )
+        den = (
+            c[3]
+            - 3.0 * 8.31441 * np.log(k_d)
+            + 3.0 * w_s
+            + c[4] * (x_mg - x_fe)
+            + c[5] * x_al
+            - 370.39 * x_ti
+        )
+        return num / den
+
+    def _composition_ok(
+        self, g: dict[str, np.ndarray], b: dict[str, np.ndarray]
+    ) -> np.ndarray:
+        tot = g["Fe"] + g["Mg"] + g["Mn"] + g["Ca"]
+        return g["Mn"] / tot <= 0.04  # the paper's calibration range of garnet
+
+
 _NO_LIMIT = (float("-inf"), float("inf"))
 
 FerrySpear1978 = _FerrySpear(
@@ -521,7 +690,68 @@ Holdaway1997 = _Holdaway(
     uncertainty="about +-25 C under optimum conditions, about 50 C by error propagation (p. 594)",
 )
 
-CALIBRATIONS = (FerrySpear1978, HodgesSpear1982, GangulySaxena1984, Holdaway1997)
+Holdaway2000 = _Holdaway2000(
+    "Holdaway2000",
+    "Grt-Bt",
+    "Holdaway 2000, Am. Mineral. 85, 881-892, model 5AV (Table 3), closed form of the workbook of Wu et al. 2004",
+    _NO_LIMIT,
+    uncertainty="+-25 C absolute, +-15 C relative (p. 891)",
+)
+"""Holdaway (2000) garnet-biotite thermometer, model 5AV (AV garnet Margules model).
+
+Takes ``grt`` and ``bt`` and **needs** ``pressure_kbar``. Option ``entropy_al`` is the entropy of the Al term in
+J/K: 280.306 as printed in Table 3 (default) or 280.396 as in the authors' workbook (about 0.1 °C higher). By role
+garnet has 3 % and biotite 11.6 % of the iron as Fe³⁺, biotite on 11 oxygens. ±25 °C absolute, ±15 °C relative.
+
+Examples:
+    >>> from petropandas.thermobaro import garnet_biotite as gb
+    >>> gb.Holdaway2000.temperature(grt=grt, bt=bt, pressure_kbar=5)
+"""
+
+_KM_REF = (
+    "Kaneko and Miyano 2004, Lithos 73, 255-269 and erratum Lithos 86, 347, eq. {eq}"
+)
+KanekoMiyano2004A = _KanekoMiyano(
+    "KanekoMiyano2004A",
+    "Grt-Bt",
+    _KM_REF.format(eq="10a (Case A, Fe2+ of biotite)"),
+    (550.0, 950.0),
+    p_range_kbar=(2.07, 6.0),
+    kelvin_offset=273.15,
+    uncertainty="1 sigma 15.0 C (2 sigma +-30 C); reproduces the 47 experiments of Appendix B to rms 1.0 C",
+    case="A",
+)
+"""Kaneko and Miyano (2004) garnet-biotite thermometer, eq. 10a (case A: Fe²⁺ of biotite), with the erratum factor 3.
+
+Needs ``pressure_kbar``. Accepts an optional ``bt_Fe3`` column in a ``data=`` table (zero if absent); by role the
+Fe³⁺ of biotite is 11.6 % of its iron (an assumption of the package, the paper's recipe is not printed).
+Calibrated at 550-950 °C and 2.07-6 kbar; reproduces the 47 experiments of Appendix B to rms 1.0 °C.
+"""
+
+KanekoMiyano2004B = _KanekoMiyano(
+    "KanekoMiyano2004B",
+    "Grt-Bt",
+    _KM_REF.format(eq="10b (Case B, Fe2+ + Fe3+ of biotite)"),
+    (550.0, 950.0),
+    p_range_kbar=(2.07, 6.0),
+    kelvin_offset=273.15,
+    uncertainty="1 sigma 14.7 C (2 sigma +-30 C); reproduces the 47 experiments of Appendix B to rms 1.0 C",
+    case="B",
+)
+"""Kaneko and Miyano (2004) garnet-biotite thermometer, eq. 10b (case B: all iron of biotite counted as Fe), with the
+erratum factor 3; inputs as for [`KanekoMiyano2004A`][petropandas.thermobaro.garnet_biotite.KanekoMiyano2004A].
+"""
+
+
+CALIBRATIONS = (
+    FerrySpear1978,
+    HodgesSpear1982,
+    GangulySaxena1984,
+    Holdaway1997,
+    Holdaway2000,
+    KanekoMiyano2004A,
+    KanekoMiyano2004B,
+)
 
 __all__ = [
     "BT_COLUMNS",
@@ -532,5 +762,8 @@ __all__ = [
     "GrtBtCalibration",
     "HodgesSpear1982",
     "Holdaway1997",
+    "Holdaway2000",
+    "KanekoMiyano2004A",
+    "KanekoMiyano2004B",
     "compositions",
 ]

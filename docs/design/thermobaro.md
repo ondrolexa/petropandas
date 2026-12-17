@@ -44,7 +44,9 @@ used is kept in `attrs` (`calibration`, `reference`, `minerals`, `pairing`).
 Calibrations are grouped by physical system, one module each (for example `garnet_biotite`,
 `zircon`, `pyroxene_liquid`, `saturation`). Mineral-liquid models take a melt by role `liq`, whose composition
 comes from `df.bulk.melt_components()`. `solution_models` hosts calibrations from activity models in
-one `SolutionCalibration` class.
+one `SolutionCalibration` class; the garnet families (`garnet_orthopyroxene`, `garnet_hornblende_barometers`,
+`garnet_cordierite`, `garnet_biotite_barometers`, `garnet_muscovite`) use it too, and the activity models they share
+(Ganguly-Saxena garnet, Newton plagioclase, the Holdaway AV polynomials) are in `_activities.py`.
 
 ## Adding a calibration
 

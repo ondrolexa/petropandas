@@ -171,8 +171,8 @@ nav:
       - Mass balance: tutorials/mass-balance.md
       - Compositional data: tutorials/compositional-data.md
       - Thermobarometry: tutorials/thermobarometry.md
-      - PetroDB database: tutorials/database.md
       - Equilibria with MAGEMin: tutorials/magemin.md
+      - PetroDB database: tutorials/database.md
   - API reference:
       - api/index.md
       - accessors: api/accessors.md

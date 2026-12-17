@@ -8,7 +8,7 @@ Optional: needs ``pip install petropandas[magemin]`` and the MAGEMin library
     s = mm.System("mp", rock)
     s.assemblage(mm.Point(P=8, T=650))
     s.mode(mm.Path.linear((4, 500), (8, 650)))
-    s.pt(P=(2, 12), T=(450, 750)).show()
+    s.pt(P=(2, 12), T=(450, 750)).show(isopleths=mm.Isopleth("g", "mode_vol"))
 
 ``mm.Isopleth``, ``mm.Quality`` and ``mm.Style`` are those of magemin.
 """
