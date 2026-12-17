@@ -371,6 +371,67 @@ max       0.783
 ```
 <!-- /output -->
 
+## Identifying minerals
+
+`identify()` labels unknown analyses. It appends `mineral` (the best candidate, empty if nothing scores at least
+`min_score`), `mineral_score`, the runner-up `mineral_alt` and `mineral_margin`; the
+[scores](../theory/formula-recalculation.md#7-mineral-identification) are explained in Theory.
+Read the new column as `result["mineral"]`: `result.mineral` is the accessor.
+
+```python
+result = minerals.mineral.identify()
+result.value_counts(["Mineral", "mineral"], dropna=False).sort_index()
+```
+
+<!-- output -->
+``` { .text .output }
+Mineral        mineral
+Amphibole      Amp        15
+Augite         Cpx        15
+Biotite        Bt         15
+Chlorite       Chl        15
+Chloritoid     Cld        15
+Clinopyroxene  Cpx        15
+Cordierite     Crd        15
+Epidote        Ep         15
+Garnet         Grt        15
+Ilmenite       Ilm        15
+K-feldspar     Kfs        13
+               <NA>        2
+Magnetite      Mag        15
+Margarite      <NA>       15
+Muscovite      Ms         14
+               <NA>        1
+Olivine        Ol         15
+Omphacite      Cpx        15
+Orthopyroxene  Opx        15
+Plagioclase    Pl         15
+Sapphirine     <NA>       15
+Spinel         Spl        15
+Staurolite     St         15
+```
+<!-- /output -->
+
+The labels of the dataset (left) agree with the identified symbols. Margarite and sapphirine are not in `mdb` and get
+no label (see the limits in Theory).
+
+When the assemblage is known, list the candidates:
+
+```python
+pelite = minerals.oxides.select(["Garnet", "Biotite", "Muscovite"], on="Mineral")
+pelite.mineral.identify(candidates=[Grt, Bt, Ms, "Pl"])["mineral"].value_counts(dropna=False)
+```
+
+<!-- output -->
+``` { .text .output }
+mineral
+Grt     15
+Bt      15
+Ms      14
+<NA>     1
+```
+<!-- /output -->
+
 ## THERMOCALC activity-composition models
 
 The `petropandas.hpxeos` subpackage ports the THERMOCALC a-x models of the

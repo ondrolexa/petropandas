@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Hashable, Sequence
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 
 from petropandas import _attrs, _calc, _censored, _cipw, _units
@@ -17,7 +18,7 @@ from petropandas._core import _formula_cols as _core_formula_cols
 from petropandas._core import _is_oxide as _core_is_oxide
 from petropandas._core import _oxide_cols as _core_oxide_cols
 from petropandas._formula import Formula
-from petropandas._minerals import Mineral
+from petropandas._minerals import Mineral, mdb
 from petropandas.hpxeos.base import Phase
 
 # ---------------------------------------------------------------------------
@@ -503,6 +504,90 @@ class MineralAccessor(_CleaningAccessor):
 
     def _oxide_cols(self) -> list[str]:
         return _core_oxide_cols(self._wt_obj())
+
+    # -- identification ------------------------------------------------------
+
+    def identify(
+        self,
+        candidates: Sequence[Mineral | str] | None = None,
+        min_score: float = 0.5,
+        details: bool = False,
+    ) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame]:
+        """Identify the mineral of each analysis from its chemistry.
+
+        Every candidate recalculates all analyses and scores them with
+        [`Formula.match`][petropandas._formula.Formula.match]; the best score wins.
+        It is a heuristic: a mineral that is not among the candidates is labelled
+        as its closest relative unless the score falls below *min_score*.
+
+        Args:
+            candidates: ``Mineral`` instances or names/symbols known to
+                [`mdb.find`][petropandas._minerals.MineralDatabase.find]. By default
+                every mineral of ``mdb`` except the generic ``Fsp``. Narrow it down
+                when the assemblage is known.
+            min_score: Analyses whose best score is lower get no mineral (``NA``).
+            details: Also return the scores of all candidates.
+
+        Returns:
+            Copy of the data with the columns ``mineral`` (symbol of the best
+            candidate), ``mineral_score`` (its score, 0-1), ``mineral_alt``
+            (runner-up, ``NA`` if nothing else fits at all) and ``mineral_margin``
+            (best minus runner-up score; small values are ambiguous). With
+            *details*, a tuple of that and a table of scores, one column per candidate.
+
+        Raises:
+            ValueError: If there is no candidate, or one is unknown or has no
+                ``signature``.
+
+        Examples:
+            >>> df.mineral.identify()
+            >>> df.mineral.identify(candidates=[Grt, Bt, "Pl"], min_score=0.7)
+        """
+        if candidates is None:
+            minerals = [m for m in mdb.all() if m.abbreviation != "Fsp"]
+        else:
+            minerals = [mdb.find(c) if isinstance(c, str) else c for c in candidates]
+        if not minerals:
+            msg = "No candidate minerals to identify"
+            raise ValueError(msg)
+        unsigned = [m.abbreviation for m in minerals if not m.signature]
+        if unsigned:
+            msg = (
+                f"Candidates without a signature: {', '.join(unsigned)}; "
+                "set one with .variant(signature=...)"
+            )
+            raise ValueError(msg)
+
+        data, units = self._wt_obj(), self._units()
+        columns = {}
+        with warnings.catch_warnings():
+            # recalculating an analysis as the wrong mineral is expected to complain
+            warnings.simplefilter("ignore")
+            for m in minerals:
+                columns[m.abbreviation] = m.formula(data, units).match()
+        scores = pd.DataFrame(columns, index=data.index).fillna(0.0)
+
+        values = scores.to_numpy()
+        names = scores.columns.to_numpy()
+        order = np.argsort(-values, axis=1, kind="stable")
+        rows = np.arange(len(scores))
+        best = values[rows, order[:, 0]]
+        if len(minerals) > 1:
+            second = values[rows, order[:, 1]]
+            alt = np.where(second > 0, names[order[:, 1]], None)
+        else:
+            second = np.zeros(len(scores))
+            alt = np.full(len(scores), None)
+
+        result = self._raw.copy()
+        result["mineral"] = pd.array(
+            np.where((best >= min_score) & (best > 0), names[order[:, 0]], None),
+            dtype="string",
+        )
+        result["mineral_score"] = best
+        result["mineral_alt"] = pd.array(alt, dtype="string")
+        result["mineral_margin"] = best - second
+        return (result, scores) if details else result
 
     # -- mineral calculations ------------------------------------------------
 

@@ -65,15 +65,17 @@ on the oxygen basis with all iron as Fe²⁺. Then
 
 $$ \mathrm{Fe}^{3+} = 2\,O\left(1 - \frac{C}{S}\right), $$
 
-limited to $0 \le \mathrm{Fe}^{3+} \le \mathrm{Fe}_\mathrm{total}$. Used for garnet, pyroxenes, spinel, ilmenite,
+and all cations are then multiplied by $C/S$, which keeps the oxygen basis. Fe³⁺ is not below zero, and where the
+formula asks for more Fe³⁺ than there is iron, all of it is ferric and the cations are scaled to balance the charges. Used for garnet, pyroxenes, spinel, ilmenite,
 chloritoid and others.
 
 **Schumacher (1991).** The cations are normalised to the ideal total $C$; the oxygen they require is
 compared with the basis $O$; the deficit is Fe³⁺:
 
-$$ \mathrm{Fe}^{3+} = 2\,\bigl(O - O_\mathrm{required}\bigr), $$
+$$ \mathrm{Fe}^{3+} = 2\,\bigl(O - O_\mathrm{required}\bigr). $$
 
-then rescaled back. Made for amphiboles, where the cation total is uncertain.
+With every cation in $C$, as petropandas takes it, this is Droop's equation and the two give the same result.
+`Amp` offers it as `fe3_method="schumacher"`, but its cation total is uncertain, see below.
 
 **Amphibole constraints.** `Amp` uses by default (`fe3_method="average"`) the mean of a lower and an upper
 bound of Fe³⁺/Fe<sub>total</sub> from the stoichiometric constraints of Spear and Kimball (1984) and
@@ -144,6 +146,34 @@ The expected ranges follow from the end-members. Fluor- and chlorapatite total 1
 (H₂O not measured), so apatite is scored on 97–101. Micas and amphiboles carry 2 (OH, F, Cl) per formula unit:
 phlogopite 95.75 wt% oxides with H₂O 4.25, the F end-member 100. The lower bounds are unchanged (F and Cl only add to
 the total) and the upper bounds widened by 1 (`Bt`, `Ms`: 94–98) and 0.5 (`Amp`: 96–99.5) for F-rich analyses.
+
+## 7. Mineral identification
+
+`df.mineral.identify()` recalculates every analysis as each candidate mineral and takes the highest
+`Formula.match()`
+
+$$ m = \overline{s_\mathrm{structure}} \; s_\mathrm{signature} \; (0.8 + 0.2\, s_\mathrm{total}) $$
+
+where $\overline{s_\mathrm{structure}}$ is the mean of the scores marked ★ above and $s_\mathrm{total}$ the
+`analytical_total` score. Well-filled sites are not enough to tell minerals apart (a garnet recalculates tidily on
+the 6 oxygens of a pyroxene), so each mineral also has a `signature`: ranges of cation sums on its own basis, for
+example $\mathrm{Ca} \le 0.1$ APFU for orthopyroxene or $\mathrm{K} \ge 0.3$ for K-feldspar. A sum inside its range
+scores 1 and decays linearly to 0 over $\max(0.05,\, 0.1 \times \text{upper bound})$ APFU outside it;
+$s_\mathrm{signature}$ is the worst of these terms.
+
+This is a heuristic, not a classification scheme:
+
+- only the candidates can be found. A mineral outside them (margarite, sapphirine) is labelled as a relative or,
+  below `min_score`, not at all;
+- chemistry cannot separate polymorphs, and a bulk rock or a mixed analysis may look like a mineral;
+- a small `mineral_margin` marks analyses that two candidates explain about equally well;
+- solid solutions are cut at fixed values: spinels with Al + Cr above 1 APFU are `Spl`, the others `Mag`, and
+  alkali feldspars with more than about 0.3 K are `Kfs`;
+- Fe-Mg amphiboles (cummingtonite, grunerite) look like orthopyroxene without their water.
+
+The ranges were adjusted on labelled analyses from the GEOROC database.
+
+The ranges can be changed with `Mineral.variant(signature=...)`.
 
 ## References
 

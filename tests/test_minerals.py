@@ -858,6 +858,8 @@ class TestAmphiboleFe3Constraints:
         a = Amphibole(fe3_method="schumacher").formula(pd.DataFrame([_VERNON_HBL])).ions
         ratio = a["Fe{3+}"].iloc[0] / (a["Fe{3+}"].iloc[0] + a["Fe{2+}"].iloc[0])
         assert ratio == pytest.approx(0.895, abs=0.002)
+        cations = a.drop(columns=["F", "Cl", "H{+}"], errors="ignore")
+        assert cations.sum(axis=1).iloc[0] == pytest.approx(15.0)
 
     def test_unknown_method(self) -> None:
         with pytest.raises(ValueError, match="fe3_method"):

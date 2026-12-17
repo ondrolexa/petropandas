@@ -17,6 +17,7 @@ dependencies = [
     "python-calamine>=0.8.2",
     "pandas>=3.0.5",
     "pyperclip>=1.11.0",
+    "openpyxl>=3.1.5",
 ]
 
 [project.urls]

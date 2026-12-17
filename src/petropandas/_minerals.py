@@ -63,6 +63,10 @@ class Mineral:
     #: the mineral can carry F and Cl on its anion site: ``Formula.total`` then adds them to the
     #: oxide sum and subtracts their oxygen equivalent (O ≡ F,Cl), as microprobe totals are reported
     halogens: bool = False
+    #: composition that tells the mineral apart from others, used by ``df.mineral.identify()``:
+    #: ``{"Ca{2+}+Na{+}": (low, high)}``, sums of cations (APFU on the mineral's own basis,
+    #: after the Fe³⁺ split) and their expected ranges
+    signature: ClassVar[dict[str, tuple[float, float]]] = {}
 
     #: Keyword arguments accepted by ``Mineral(**kwargs)`` — kept in sync
     #: with the class attributes above so a typo raises instead of
@@ -98,6 +102,7 @@ class Mineral:
             "site_definitions",
             "analytical_total_range",
             "halogens",
+            "signature",
             "fe3",
             "occupancy",
         }
@@ -536,6 +541,12 @@ class Garnet(Mineral):
             raise ValueError(msg)
 
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (2.85, 3.15),
+        "Al{3+}+Fe{3+}+Cr{3+}": (1.6, 2.15),
+        "Ca{2+}+Mg{2+}+Fe{2+}+Mn{2+}": (2.7, 3.2),
+        "Na{+}+K{+}": (0.0, 0.1),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "Z", "capacity": 3.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -681,6 +692,11 @@ class Feldspar(Mineral):
     n_oxygens = 8
     ideal_cations = 5
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}+Al{3+}": (3.8, 4.1),
+        "Ca{2+}+Na{+}+K{+}": (0.75, 1.1),
+        "Mg{2+}+Fe{2+}": (0.0, 0.1),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 4.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -824,6 +840,13 @@ class Clinopyroxene(_PyroxeneSites, Mineral):
     n_oxygens = 6
     ideal_cations = 4
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (1.75, 2.05),
+        "Ca{2+}": (0.3, 1.05),
+        "Ca{2+}+Na{+}": (0.6, 1.1),
+        "K{+}": (0.0, 0.05),
+        "Mg{2+}+Fe{2+}+Fe{3+}+Mn{2+}": (0.3, 1.8),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 2.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -917,6 +940,12 @@ class Orthopyroxene(_PyroxeneSites, Mineral):
     n_oxygens = 6
     ideal_cations = 4
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (1.8, 2.05),
+        "Ca{2+}": (0.0, 0.1),
+        "Na{+}": (0.0, 0.1),
+        "Mg{2+}+Fe{2+}+Mn{2+}": (1.4, 2.05),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 2.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -1012,6 +1041,13 @@ class Muscovite(Mineral):
     n_oxygens_hydrous = 12
     ideal_cations = 7
     analytical_total_range = (94.0, 98.0)
+    signature: ClassVar = {
+        "Si{4+}": (2.95, 3.5),
+        "Al{3+}": (2.2, 3.05),
+        "K{+}+Na{+}": (0.7, 1.05),
+        "Ca{2+}": (0.0, 0.1),
+        "Mg{2+}+Fe{2+}+Fe{3+}": (0.0, 0.6),
+    }
     halogens = True
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
@@ -1122,6 +1158,12 @@ class Biotite(Mineral):
     n_oxygens_hydrous = 12
     ideal_cations = 7
     analytical_total_range = (94.0, 98.0)
+    signature: ClassVar = {
+        "Si{4+}": (2.5, 3.25),
+        "K{+}+Na{+}": (0.7, 1.05),
+        "Ca{2+}": (0.0, 0.1),
+        "Mg{2+}+Fe{2+}+Fe{3+}+Mn{2+}": (1.8, 3.05),
+    }
     halogens = True
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
@@ -1216,6 +1258,11 @@ class Staurolite(Mineral):
     n_oxygens_hydrous = 48
     ideal_cations = 29.5
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (7.3, 8.3),
+        "Al{3+}": (16.5, 18.5),
+        "Ca{2+}+Na{+}+K{+}": (0.0, 0.2),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 8.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -1280,6 +1327,12 @@ class Chlorite(Mineral):
     charge_normalisation = 28
     ideal_cations = 10
     analytical_total_range = (85.0, 90.0)
+    signature: ClassVar = {
+        "Si{4+}": (2.4, 3.3),
+        "Al{3+}": (1.7, 3.3),
+        "Mg{2+}+Fe{2+}+Fe{3+}+Mn{2+}": (3.5, 5.3),
+        "Ca{2+}+Na{+}+K{+}": (0.0, 0.15),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 4.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -1361,6 +1414,11 @@ class Epidote(Mineral):
     n_oxygens_hydrous = 13
     ideal_cations = 8
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (2.85, 3.15),
+        "Ca{2+}": (1.7, 2.1),
+        "Al{3+}+Fe{3+}": (2.7, 3.2),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -1456,6 +1514,12 @@ class Amphibole(Mineral):
     n_oxygens_hydrous = 24
     ideal_cations = 15
     analytical_total_range = (96.0, 99.5)
+    signature: ClassVar = {
+        "Si{4+}": (5.7, 8.05),
+        "Ca{2+}": (0.0, 2.05),
+        "Ca{2+}+Na{+}": (1.5, 3.0),
+        "Mg{2+}+Fe{2+}+Fe{3+}+Mn{2+}": (2.0, 5.5),
+    }
     halogens = True
     valence_splits: ClassVar = [{"element": "Fe", "method": "schumacher"}]
 
@@ -1463,7 +1527,7 @@ class Amphibole(Mineral):
     #: bound of Fe3+/Fe(total) given by the stoichiometric constraints of Spear and
     #: Kimball (1984) and Hawthorne et al. (2012), see `fe3_bounds`. ``"schumacher"`` (the
     #: default of petropandas up to 0.2.4) sums *every* cation
-    #: including Na and K to 15 and does not rescale the other cations; it is
+    #: including Na and K to 15 and rescales all of them to that sum; it is
     #: not one of the constraints of Spear and Kimball (1984) or Hawthorne et
     #: al. (2012). The others solve one stoichiometric constraint exactly and
     #: rescale all cations to 23 O: ``"all_fe2"``, ``"all_fe3"``, ``"si_8"``,
@@ -1757,6 +1821,11 @@ class Titanite(Mineral):
     n_oxygens = 5
     ideal_cations = 3
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (0.9, 1.1),
+        "Ca{2+}": (0.85, 1.05),
+        "Ti{4+}": (0.7, 1.02),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -1847,6 +1916,11 @@ class Chloritoid(Mineral):
     n_oxygens_hydrous = 7
     ideal_cations = 4
     analytical_total_range = (99.0, 101.0)
+    signature: ClassVar = {
+        "Si{4+}": (0.9, 1.1),
+        "Al{3+}": (1.85, 2.1),
+        "Mg{2+}+Fe{2+}+Mn{2+}": (0.8, 1.2),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -1910,6 +1984,11 @@ class Cordierite(Mineral):
     channel_water = True
     ideal_cations = 11
     analytical_total_range = (97.0, 99.0)
+    signature: ClassVar = {
+        "Si{4+}": (4.8, 5.15),
+        "Al{3+}": (3.75, 4.2),
+        "Mg{2+}+Fe{2+}+Mn{2+}": (1.8, 2.15),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T1", "capacity": 6.0, "priority": ["Si{4+}", "Al{3+}"]},
@@ -1974,6 +2053,11 @@ class Ilmenite(Mineral):
     n_oxygens = 3
     ideal_cations = 2
     analytical_total_range = (93.0, 100.5)
+    signature: ClassVar = {
+        "Ti{4+}": (0.6, 1.05),
+        "Si{4+}": (0.0, 0.05),
+        "Ca{2+}": (0.0, 0.05),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {
@@ -2072,6 +2156,10 @@ class Spinel(Mineral):
     n_oxygens = 4
     ideal_cations = 3
     analytical_total_range = (93.0, 100.5)
+    signature: ClassVar = {
+        "Al{3+}+Cr{3+}": (1.0, 2.05),
+        "Si{4+}": (0.0, 0.05),
+    }
     valence_splits: ClassVar = [{"element": "Fe", "method": "droop"}]
     site_definitions: ClassVar = [
         {
@@ -2219,6 +2307,10 @@ class Zircon(Mineral):
     n_oxygens = 4
     ideal_cations = 2
     analytical_total_range = (97.0, 101.5)
+    signature: ClassVar = {
+        "Zr{4+}": (0.9, 1.05),
+        "Si{4+}": (0.9, 1.1),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -2256,6 +2348,9 @@ class Rutile(Mineral):
     n_oxygens = 2
     ideal_cations = 1
     analytical_total_range = (97.0, 101.5)
+    signature: ClassVar = {
+        "Ti{4+}": (0.95, 1.02),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -2294,6 +2389,9 @@ class Quartz(Mineral):
     n_oxygens = 2
     ideal_cations = 1
     analytical_total_range = (98.5, 101.5)
+    signature: ClassVar = {
+        "Si{4+}": (0.98, 1.01),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "T", "capacity": 1.0, "priority": ["Si{4+}", "Ti{4+}", "Al{3+}"]},
@@ -2321,6 +2419,10 @@ class Apatite(Mineral):
     ideal_cations = 8
     #: oxides plus F and Cl less O ≡ F,Cl: Fap and Clap total 100, OHap 98.2 (H₂O not measured)
     analytical_total_range = (97.0, 101.0)
+    signature: ClassVar = {
+        "Ca{2+}": (4.6, 5.2),
+        "P{5+}": (2.7, 3.2),
+    }
     halogens = True
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
@@ -2385,6 +2487,11 @@ class Olivine(Mineral):
     n_oxygens = 4
     ideal_cations = 3
     analytical_total_range = (98.5, 101.5)
+    signature: ClassVar = {
+        "Si{4+}": (0.95, 1.05),
+        "Al{3+}": (0.0, 0.05),
+        "Mg{2+}+Fe{2+}+Mn{2+}": (1.85, 2.05),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -2441,6 +2548,10 @@ class Calcite(Mineral):
     n_cations = 1
     ideal_cations = 1
     analytical_total_range = (45.0, 65.0)
+    signature: ClassVar = {
+        "Ca{2+}": (0.85, 1.0),
+        "Si{4+}": (0.0, 0.05),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {
@@ -2475,6 +2586,11 @@ class Dolomite(Mineral):
     n_cations = 2
     ideal_cations = 2
     analytical_total_range = (45.0, 65.0)
+    signature: ClassVar = {
+        "Ca{2+}": (0.85, 1.15),
+        "Mg{2+}+Fe{2+}+Mn{2+}": (0.85, 1.15),
+        "Si{4+}": (0.0, 0.05),
+    }
     valence_splits: ClassVar = []
     site_definitions: ClassVar = [
         {"name": "A", "capacity": 1.0, "priority": ["Ca{2+}", "Sr{2+}"]},
@@ -2495,9 +2611,26 @@ class Dolomite(Mineral):
 Dol = Dolomite()
 
 # magnetite is a spinel, plagioclase and K-feldspar are feldspars: instances of the general classes
-Mag = Spinel(name="Magnetite", abbreviation="Mag")
-Pl = Feldspar(name="Plagioclase", abbreviation="Pl")
-Kfs = Feldspar(name="K-feldspar", abbreviation="Kfs")
+Mag = Spinel(
+    name="Magnetite",
+    abbreviation="Mag",
+    signature={
+        "Fe{2+}+Fe{3+}+Ti{4+}": (2.0, 3.05),
+        "Al{3+}+Cr{3+}": (0.0, 1.0),
+        "Ti{4+}": (0.0, 1.05),
+        "Si{4+}": (0.0, 0.1),
+    },
+)
+Pl = Feldspar(
+    name="Plagioclase",
+    abbreviation="Pl",
+    signature={**Feldspar.signature, "K{+}": (0.0, 0.3)},
+)
+Kfs = Feldspar(
+    name="K-feldspar",
+    abbreviation="Kfs",
+    signature={**Feldspar.signature, "K{+}": (0.3, 1.05)},
+)
 
 
 class MineralDatabase:

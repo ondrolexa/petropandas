@@ -677,11 +677,15 @@ class TestGarnetClinopyroxene:
         assert not r["in_range"].iloc[0]
 
     def test_compositions_from_oxides(self) -> None:
-        # Krogh Ravna 2000 Table 4: 711 C at 1.0 GPa; petropandas' own Fe3+ split gives a slightly different Fe2+ than the paper's
+        # Krogh Ravna 2000 Table 4: 711 C at 1.0 GPa, cpx Mg/Fe2+ = 1.767. The Droop split reproduces the cpx;
+        # for the garnet it gives Fe2+ = 1.59 against the paper's 1.62, hence about 10 C more
         c = gc.compositions(pd.DataFrame([_GRT_SA1]), pd.DataFrame([_CPX_SA1]))
         assert list(c.columns) == [*gc.GRT_COLUMNS, *gc.CPX_COLUMNS]
         t = gc.KroghRavna2000.temperature(c, pressure_kbar=10.0)["T_C"].iloc[0]
-        assert t == pytest.approx(711.0, abs=6.0)
+        assert t == pytest.approx(711.0, abs=11.0)
+        assert c["cpx_Mg"].iloc[0] / c["cpx_Fe"].iloc[0] == pytest.approx(
+            1.766917, abs=0.002
+        )
         total = gc.compositions(
             pd.DataFrame([_GRT_SA1]), pd.DataFrame([_CPX_SA1]), fe_cpx="total"
         )

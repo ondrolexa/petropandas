@@ -174,3 +174,28 @@ class Formula:
         ) / 3.0
         result.name = "stoichiometry_quality"
         return result
+
+    def match(self) -> pd.Series:
+        """How likely the analyses are of this mineral, for identification.
+
+        The product of the mean of the ``cation_deviation``, ``site_vacancies`` and
+        ``leftover_cations`` scores, the fit of the cations to the mineral's
+        ``signature`` and ``0.8 + 0.2 * analytical_total``. See
+        [Theory](../theory/formula-recalculation.md#7-mineral-identification).
+
+        Returns:
+            Series named ``match`` between 0 and 1; all-NaN for a mineral without
+            a ``signature``.
+        """
+        scores = self.check()
+        structure = scores.reindex(
+            columns=["cation_deviation", "site_vacancies", "leftover_cations"]
+        ).mean(axis=1)
+        total = scores.reindex(columns=["analytical_total"]).iloc[:, 0].fillna(0.0)
+        result = (
+            structure
+            * _calc.score_signature(self.ions, self.mineral.signature)
+            * (0.8 + 0.2 * total)
+        )
+        result.name = "match"
+        return result

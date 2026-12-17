@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -17,7 +17,6 @@ from petropandas._core import (
     _formula_cols,
     _ion_name,
     _ion_to_oxide,
-    _is_oxide,
     _oxide_cols,
     _oxygens_per,
     _parse_ion,
@@ -987,6 +986,35 @@ def score_leftover_cations(
     return (1.0 - leftover_frac).clip(lower=0.0)
 
 
+def score_signature(
+    ions: pd.DataFrame, signature: Mapping[str, tuple[float, float]]
+) -> pd.Series:
+    """Score how well cation amounts fit a mineral's composition signature.
+
+    Each term is scored 1 inside its range, decaying linearly to 0 over a margin
+    of ``max(0.05, 0.1 * high)`` APFU on either side. The score of an analysis is
+    that of its worst term.
+
+    Args:
+        ions: APFU DataFrame with ion-named columns.
+        signature: ``{"Ca{2+}+Na{+}": (low, high)}``; a key is a sum of ion
+            columns, missing columns counting as 0.
+
+    Returns:
+        Series of scores (0-1), all-NaN if the signature is empty.
+    """
+    if not signature:
+        return pd.Series(np.nan, index=ions.index)
+    scores = []
+    for term, (low, high) in signature.items():
+        cols = [c for c in re.split(r"(?<=\})\+", term) if c in ions.columns]
+        value = ions[cols].sum(axis=1)
+        margin = max(0.05, 0.1 * high)
+        outside = np.maximum(low - value, value - high).clip(lower=0.0)
+        scores.append((1.0 - outside / margin).clip(lower=0.0))
+    return pd.concat(scores, axis=1).min(axis=1)
+
+
 def score_tetrahedral_fill(
     site_alloc: pd.DataFrame, site_definitions: list[dict]
 ) -> pd.Series:
@@ -1098,77 +1126,29 @@ VALENCE_PAIRS: dict[str, dict[str, object]] = {
 }
 
 
-def _droop_apfu(
-    apfu_sum: pd.Series,
+def _droop_ratio(
+    cation_sum: pd.Series,
     total_apfu: pd.Series,
     n_oxygens: float,
     ideal_cations: float,
 ) -> pd.Series:
-    """Estimate the higher-charge species APFU using Droop (1987).
+    """High-charge fraction of the element after Droop (1987).
+
+    ``F = 2 X (1 - T / S)`` is the high-charge APFU of the formula rescaled to
+    ``T`` cations, in which the element amounts to ``total_apfu * T / S``.
 
     Args:
-        apfu_sum: Total APFU per analysis (sum of all ions).
-        total_apfu: APFU of the element being split.
-        n_oxygens: Number of oxygens per formula unit.
-        ideal_cations: Ideal cation total for the formula.
+        cation_sum: ``S``, total cations per analysis on ``X`` oxygens.
+        total_apfu: APFU of the element being split, on the same basis.
+        n_oxygens: ``X``, number of oxygens per formula unit.
+        ideal_cations: ``T``, ideal cation total for the formula.
 
     Returns:
-        APFU of the higher-charge species.
+        Fraction in [0, 1]; 0 where the element is absent.
     """
-    S = apfu_sum
-    F = 2.0 * n_oxygens * (1.0 - ideal_cations / S)
-    high = F.clip(lower=0.0)
-    low = (total_apfu - high).clip(lower=0.0)
-    return total_apfu - low
-
-
-def _schumacher_apfu(
-    apfu: pd.DataFrame,
-    element: str,
-    n_oxygens: float,
-    ideal_cations: float,
-) -> pd.Series:
-    """Estimate the higher-charge species APFU using Schumacher (1991).
-
-    Args:
-        apfu: APFU DataFrame with ion or oxide column names.
-        element: Element symbol to split (e.g. ``"Fe"``).
-        n_oxygens: Number of oxygens per formula unit.
-        ideal_cations: Ideal cation total for the formula.
-
-    Returns:
-        APFU of the higher-charge species.
-    """
-    apfu_sum = apfu.sum(axis=1)
-    norm = ideal_cations / apfu_sum
-    cat_norm = apfu.mul(norm, axis=0)
-
-    oxy_per_cation = {}
-    for col in apfu.columns:
-        ion_info = _parse_ion(col)
-        if ion_info is not None:
-            _el, chg = ion_info
-            oxy_per_cation[col] = chg / 2.0
-        elif _is_oxide(col):
-            n_o = _oxygens_per(col)
-            n_c = _cations_per(col)
-            oxy_per_cation[col] = (2.0 * n_o) / n_c / 2.0
-
-    present = [c for c in apfu.columns if c in oxy_per_cation]
-    oxy_from_cations = (
-        cat_norm[present].mul(pd.Series(oxy_per_cation)[present]).sum(axis=1)
-    )
-
-    high_apfu = 2.0 * (n_oxygens - oxy_from_cations)
-    high_apfu = high_apfu.clip(lower=0.0)
-    high_scaled = high_apfu / norm
-
-    total_col = _detect_col(apfu, element)
-    total_apfu = apfu[total_col]
-
-    high = high_scaled.clip(lower=0.0)
-    low = (total_apfu - high).clip(lower=0.0)
-    return total_apfu - low
+    scale = ideal_cations / cation_sum
+    high = (2.0 * n_oxygens * (1.0 - scale)).clip(lower=0.0)
+    return (high / (total_apfu * scale)).where(total_apfu > 0, 0.0).clip(0.0, 1.0)
 
 
 def split_valence(
@@ -1179,6 +1159,11 @@ def split_valence(
     ideal_cations: float,
 ) -> pd.DataFrame:
     """Split a total-element column into low/high charge APFU.
+
+    All cations are rescaled by ``ideal_cations / sum`` (less where all of the
+    element ends up high-charge), so the result keeps the oxygen basis with its
+    charges balanced. ``"droop"`` and ``"schumacher"`` are the same equation when,
+    as here, every cation enters the sum, and give identical results.
 
     Args:
         apfu: APFU DataFrame with ion-named columns from [`to_apfu`][petropandas._calc.to_apfu].
@@ -1213,12 +1198,15 @@ def split_valence(
 
     total_col = _detect_col(apfu, element)
     total_apfu = apfu[total_col]
-    apfu_sum = apfu.sum(axis=1)
 
-    if method == "droop":
-        high = _droop_apfu(apfu_sum, total_apfu, n_oxygens, ideal_cations)
-    else:
-        high = _schumacher_apfu(apfu, element, n_oxygens, ideal_cations)
+    cations = [c for c in apfu.columns if (_parse_ion(c) or ("", 0))[1] > 0]
+    ratio = _droop_ratio(
+        apfu[cations].sum(axis=1), total_apfu, n_oxygens, ideal_cations
+    )
+    # starting from the low charge, raising it changes the oxygen needed
+    if total_col in (element, low_ion):
+        return split_valence_by_ratio(apfu, ratio, element)
+    high = total_apfu * ratio
 
     low = (total_apfu - high).clip(lower=0.0)
     high = total_apfu - low

@@ -1,6 +1,6 @@
 """petropandas — electron microprobe mineral analysis toolkit built on pandas."""
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 import functools
 

@@ -139,11 +139,12 @@ class TestSplitValence:
     ) -> None:
         apfu = to_apfu(fe_pyroxene, n_oxygens=6)
         result = split_valence(apfu, "Fe", method=method, n_oxygens=6, ideal_cations=4)
-        total = apfu["Fe{2+}"]
+        # both methods rescale all cations to the ideal sum, by the same factor as silicon
+        k = result["Si{4+}"].iloc[0] / apfu["Si{4+}"].iloc[0]
         assert (result["Fe{2+}"] + result["Fe{3+}"]).iloc[0] == pytest.approx(
-            total.iloc[0]
+            apfu["Fe{2+}"].iloc[0] * k
         )
-        assert result.sum(axis=1).iloc[0] == pytest.approx(apfu.sum(axis=1).iloc[0])
+        assert result.sum(axis=1).iloc[0] == pytest.approx(apfu.sum(axis=1).iloc[0] * k)
 
     def test_droop_mn(self, mn_garnet: pd.DataFrame) -> None:
         apfu = to_apfu(mn_garnet, n_oxygens=12)
