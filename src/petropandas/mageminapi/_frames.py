@@ -124,7 +124,8 @@ def phase_keys(result: object) -> dict[str, int]:
     """Map the name of every stable phase to its index in the result.
 
     Coexisting compositions with one name are numbered (``ilm``, ``ilm#2``),
-    the most abundant first.
+    the most abundant first. The names are in alphabetical order, ignoring case,
+    as MAGEMin's own order of phases is not guaranteed.
     """
     order = sorted(_stable(result), key=lambda i: -result.ph_frac[i])  # type: ignore[attr-defined]
     seen: dict[str, int] = {}
@@ -133,7 +134,8 @@ def phase_keys(result: object) -> dict[str, int]:
         name = result.ph[i]  # type: ignore[attr-defined]
         seen[name] = seen.get(name, 0) + 1
         keys[i] = name if seen[name] == 1 else f"{name}#{seen[name]}"
-    return {keys[i]: i for i in sorted(keys)}
+    ordered = sorted(order, key=lambda i: result.ph[i].lower())  # type: ignore[attr-defined]
+    return {keys[i]: i for i in ordered}
 
 
 def recast_iron(oxides: dict[str, float]) -> dict[str, float]:
@@ -226,7 +228,7 @@ def phase_table(records: Sequence[dict[str, float]], index: pd.Index) -> pd.Data
 
 
 def mode_table(results: Sequence[object], unit: str, index: pd.Index) -> pd.DataFrame:
-    """Modes (%) with a column per phase name and a row per result."""
+    """Modes (%) with a column per phase name, in alphabetical order, and a row per result."""
     attr = UNITS[check_unit(unit)]
     rows = []
     for result in results:
@@ -236,6 +238,7 @@ def mode_table(results: Sequence[object], unit: str, index: pd.Index) -> pd.Data
             row[name] = row.get(name, 0.0) + getattr(result, attr)[i] * 100
         rows.append(row)
     df = pd.DataFrame(rows, index=index).fillna(0.0)
+    df = df[sorted(df.columns, key=str.lower)]
     df.loc[[failed(r) for r in results]] = math.nan
     return df
 

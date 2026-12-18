@@ -12,6 +12,7 @@ from petropandas.thermobaro import (
     amphibole_liquid,
     amphibole_plagioclase,
     biotite,
+    chlorite,
     fe_ti_oxides,
     feldspar_liquid,
     feldspar_ternary,
@@ -28,6 +29,7 @@ from petropandas.thermobaro import (
     saturation,
     solution_models,
     two_pyroxene,
+    white_mica,
 )
 from petropandas.thermobaro._registry import registry
 
@@ -71,6 +73,9 @@ _COMPOSITION = {
     "Grt-Crd": list(garnet_cordierite.COLUMNS),
     "Grt-Bt-Pl-Qz": list(garnet_biotite_barometers.COLUMNS),
     "Grt-Ms": list(garnet_muscovite.GM_COLUMNS),
+    "Grt-Phe": list(white_mica.GRT_PHE_COLUMNS),
+    "Si-in-Phe": list(white_mica.SI_PHE_COLUMNS),
+    "Grt-Ky-Phe-Qz": list(white_mica.CH02_COLUMNS),
     "Grt-Ms-Pl-Qz": list(garnet_muscovite.GMPQ_COLUMNS),
     "Grt-Opx-Pl-Qz": list(garnet_orthopyroxene.GRT_OPX_PL_COLUMNS),
     "Grt-Hbl-Pl-Qz": list(garnet_hornblende_barometers.COLUMNS),
@@ -79,6 +84,7 @@ _COMPOSITION = {
     "Sd-Ank": list(solution_models.SD_ANK_COLUMNS),
     "Two-Feldspar": [*solution_models.FSP2_COLUMNS, *feldspar_ternary.COLUMNS],
     "GASP": list(solution_models.GASP_COLUMNS),
+    "Chl-Qz": list(chlorite.CHL_COLUMNS),
     "Amp-T": list(amphibole_liquid.AMP_COLUMNS),
     "Amp-Liq": [*amphibole_liquid.AMP_COLUMNS, *amphibole_liquid.LIQ_COLUMNS],
     "Amp-Liq-P": [*amphibole_liquid.AMP_COLUMNS, *amphibole_liquid.LIQ_COLUMNS],
@@ -89,7 +95,17 @@ _COMPOSITION = {
 
 
 #: columns that only some calibrations of a method take; passed when the case has them
-_OPTIONAL_COLUMNS = ("opx_AlIV", "SiO2", "pl_Cn", "afs_Cn", "bt_Fe3")
+_OPTIONAL_COLUMNS = (
+    "opx_AlIV",
+    "grt_Mn",
+    "grt_Ca",
+    *(c for c in white_mica.CH02_COLUMNS if c.startswith("ms_")),
+    "SiO2",
+    "pl_Cn",
+    "afs_Cn",
+    "bt_Fe3",
+    "chl_Fe3",
+)
 
 
 def _parse_options(text: object) -> dict[str, Any]:

@@ -29,6 +29,7 @@ from petropandas.thermobaro import (
     zircon,
 )
 from petropandas.thermobaro import amphibole_plagioclase as ap
+from petropandas.thermobaro import chlorite as chm
 from petropandas.thermobaro import fe_ti_oxides as fto
 from petropandas.thermobaro import feldspar_liquid as fl
 from petropandas.thermobaro import garnet_biotite as gb
@@ -43,6 +44,7 @@ from petropandas.thermobaro import pyroxene as px
 from petropandas.thermobaro import pyroxene_liquid as pl
 from petropandas.thermobaro import pyroxene_sites as ps
 from petropandas.thermobaro import two_pyroxene as tp
+from petropandas.thermobaro import white_mica as wm
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore:.*compositions\\(\\) is deprecated:DeprecationWarning"
@@ -1282,6 +1284,8 @@ class TestRegistry:
                 gcrd,
                 gbb,
                 gms,
+                wm,
+                chm,
             )
         )
         assert len(registry) == n
@@ -1326,6 +1330,10 @@ class TestRegistry:
             "Grt-Bt-Pl-Qz",
             "Grt-Ms",
             "Grt-Ms-Pl-Qz",
+            "Grt-Phe",
+            "Si-in-Phe",
+            "Grt-Ky-Phe-Qz",
+            "Chl-Qz",
         ]
 
     def test_by_method_returns_every_calibration(self) -> None:

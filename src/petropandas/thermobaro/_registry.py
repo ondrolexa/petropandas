@@ -12,6 +12,7 @@ from petropandas.thermobaro import (
     amphibole_plagioclase,
     beattie,
     biotite,
+    chlorite,
     fe_ti_oxides,
     feldspar_liquid,
     feldspar_ternary,
@@ -32,6 +33,7 @@ from petropandas.thermobaro import (
     solution_models,
     titanite,
     two_pyroxene,
+    white_mica,
     zircon,
 )
 from petropandas.thermobaro._base import Calibration
@@ -94,6 +96,11 @@ DEFAULTS: dict[str, str] = {
     "Zrn-saturation": "Boehnke2013",
     "Ap-saturation": "HarrisonWatson1984",
     "Ti-in-biotite": "HenryEtAl2005",
+    # the three forms of one paper are bulk-composition classes; the package picks the pelitic one
+    "Grt-Phe": "GreenHellman1982Pelitic",
+    "Si-in-Phe": "MassonneSchreyer1987",
+    "Chl-Qz": "BourdelleEtAl2013",
+    "Grt-Ky-Phe-Qz": "CoggonHolland2002Fe",
 }
 
 #: Category of each method, as grouped in the documentation (see ``CATEGORY_ORDER``).
@@ -111,6 +118,10 @@ CATEGORIES: dict[str, str] = {
     "Grt-Opx": "Exchange thermometers",
     "Grt-Crd": "Exchange thermometers",
     "Grt-Ms": "Exchange thermometers",
+    "Grt-Phe": "Exchange thermometers",
+    "Si-in-Phe": "Single-phase thermobarometers",
+    "Chl-Qz": "Single-phase thermobarometers",
+    "Grt-Ky-Phe-Qz": "Net-transfer barometers",
     "Grt-Bt-Pl-Qz": "Net-transfer barometers",
     "Grt-Ms-Pl-Qz": "Net-transfer barometers",
     "Ol-Sp": "Exchange thermometers",
@@ -316,5 +327,7 @@ registry = CalibrationRegistry(
         *garnet_cordierite.CALIBRATIONS,
         *garnet_biotite_barometers.CALIBRATIONS,
         *garnet_muscovite.CALIBRATIONS,
+        *white_mica.CALIBRATIONS,
+        *chlorite.CALIBRATIONS,
     ]
 )

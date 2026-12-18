@@ -178,6 +178,12 @@ class TestFrames:
         assert table.loc[0].sum() == pytest.approx(100.0)
         assert table.loc[1].isna().all()
 
+    def test_phases_are_in_alphabetical_order(self):
+        keys = list(_frames.phase_keys(make_result()))
+        assert keys == sorted(keys, key=str.lower)
+        table = _frames.mode_table([make_result()], "vol", pd.RangeIndex(1))
+        assert list(table.columns) == sorted(table.columns, key=str.lower)
+
     def test_failed_results(self):
         with pytest.warns(UserWarning, match=r"point\(s\) \[0\]"):
             _frames.warn_failed([make_result(status=5)])

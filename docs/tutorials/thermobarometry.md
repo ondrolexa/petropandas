@@ -24,7 +24,7 @@ print(tb.registry.default("Grt-Bt").name)
 
 <!-- output -->
 ``` { .text .output }
-103 calibrations of 40 methods
+116 calibrations of 44 methods
 ['FerrySpear1978', 'HodgesSpear1982', 'GangulySaxena1984', 'Holdaway1997', 'Holdaway2000', 'KanekoMiyano2004A', 'KanekoMiyano2004B']
 FerrySpear1978
 ```
@@ -358,6 +358,15 @@ The Mg and Fe reactions agree within 0.1 kbar here; the printed pressures of the
 equilibria and scatter by 0.3-0.4 kbar around the equation. The garnet-biotite and garnet-muscovite families of
 Holdaway (2000), Kaneko and Miyano (2004), Wu et al. (2004) and Wu and Zhao (2006) are used the same way, and
 `tb.solve_pt(WuZhao2006A, WuZhao2006MgA, grt=g, ms=m, pl=p)` couples the muscovite thermometer with its barometer.
+
+For phengite, `GreenHellman1982Pelitic` (and its low-mg and basaltic forms) is a second garnet-white mica thermometer, and
+`MassonneSchreyer1987` a pressure from the Si content of phengite, a minimum unless K-feldspar, phlogopite and quartz
+coexist with it: `tb.solve_pt(GreenHellman1982Pelitic, MassonneSchreyer1987, grt=g, ms=m)`.
+`KamzolkinEtAl2016` is a second, empirical phengite barometer, and `HynesForest1988Eq9`/`Eq10` are garnet-muscovite
+thermometers for low-grade pelites. `CoggonHolland2002` uses an activity model of phengite, and with kyanite and
+quartz its barometers `CoggonHolland2002Fe`/`Mg` (method `Grt-Ky-Phe-Qz`) give the pressure.
+Chlorite with quartz is a thermometer of its own (method `Chl-Qz`): `BourdelleEtAl2013` below 350 °C, and
+`LanariEtAl2014Chl1`/`Chl2` with or without Fe³⁺.
 
 ## 8. Plots
 

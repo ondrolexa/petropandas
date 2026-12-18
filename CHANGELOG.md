@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.3] - 2026-12-18
+
+### Added
+- **White-mica activity model and Coggon and Holland (2002) thermobarometry**:
+  - `thermobaro._activities.white_mica_activities_ch2002` (with `white_mica_site_variables`, `garnet_py_alm_ch2002`): nine-end-member van Laar model, tested against their Table 5 (within 5%); the printed Al fraction on M2A lacks a factor 2, which is corrected;
+  - **Grt-Phe** `CoggonHolland2002` (needs pressure) and the new method **Grt-Ky-Phe-Qz** `CoggonHolland2002Fe` (default), `CoggonHolland2002Mg`; garnet activities by `garnet_model=` (`"ch2002"`, `"gs1984"`, `"ideal"`), pseudovolume by `v_k=`; all mica Fe is Fe²⁺ unless `fe3="ch2002"` asks for the paper's estimate, which reads the Green and Hellman experiments 207 °C low
+- **Phengite thermobarometry** (`thermobaro.white_mica`):
+  - **Grt-Phe** `GreenHellman1982Pelitic`, `GreenHellman1982PeliticLowMg`, `GreenHellman1982Basaltic`: garnet-phengite Fe-Mg thermometer (needs `pressure_kbar`), one calibration per bulk-composition class;
+  - **Si-in-Phe** `MassonneSchreyer1987`: phengite Si barometer (at `temperature_c`). The paper prints no equation; the plane is refitted from its run tables. The pressure is a minimum without K-feldspar, phlogopite and quartz, and a `UserWarning` says so;
+  - **Si-in-Phe** `KamzolkinEtAl2016`: empirical phengite barometer in Si, Al, Fe and Mg (eq. 4 up to Si 3.25, eq. 5 above), with the sign missing in print taken as plus;
+  - **Grt-Ms** `HynesForest1988Eq9`, `HynesForest1988Eq10`: garnet-muscovite thermometer for low-grade pelites
+- **Chlorite thermometry** (`thermobaro.chlorite`), method **Chl-Qz**: `BourdelleEtAl2013` (default, low grade), `LanariEtAl2014Chl1` (with Fe³⁺, from the analyses or `fe3_fraction`) and `LanariEtAl2014Chl2` (all Fe²⁺, needs pressure); the constant of the Lanari equations is printed with the wrong sign and is corrected
+
+### Changed
+- **MAGEMin results list phases alphabetically** (ignoring case), in `assemblage()` rows and `mode()` columns; before, they followed MAGEMin's own order, which is not guaranteed, so the same call could give another order
+
 ## [0.3.2] - 2026-12-17
 
 ### Added

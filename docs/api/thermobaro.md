@@ -174,6 +174,10 @@ a thermometer and a barometer are solved together with
 
 ::: petropandas.thermobaro.garnet_muscovite
 
+::: petropandas.thermobaro.white_mica
+
+::: petropandas.thermobaro.chlorite
+
 Holdaway (2000) and Kaneko and Miyano (2004) are further garnet-biotite calibrations, next to those of
 [`GrtBtCalibration`][petropandas.thermobaro.garnet_biotite.GrtBtCalibration]:
 

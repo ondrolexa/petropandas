@@ -100,7 +100,7 @@ def test_wu2004_on_the_workbook_rows() -> None:
 
 
 def test_benchmarks_pass() -> None:
-    for method, n in (("Grt-Bt-Pl-Qz", 6), ("Grt-Ms", 74), ("Grt-Ms-Pl-Qz", 148)):
+    for method, n in (("Grt-Bt-Pl-Qz", 6), ("Grt-Ms", 84), ("Grt-Ms-Pl-Qz", 148)):
         r = tb.benchmark(method=method)
         assert len(r) == n
         assert r["passed"].all()

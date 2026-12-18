@@ -21,6 +21,7 @@ from petropandas.thermobaro import (
     amphibole_plagioclase,
     beattie,
     biotite,
+    chlorite,
     fe_ti_oxides,
     feldspar_liquid,
     feldspar_ternary,
@@ -42,6 +43,7 @@ from petropandas.thermobaro import (
     solution_models,
     titanite,
     two_pyroxene,
+    white_mica,
     zircon,
 )
 from petropandas.thermobaro._base import Calibration, MethodSpec, Role
@@ -65,6 +67,7 @@ __all__ = [
     "benchmark",
     "biotite",
     "check_equilibrium",
+    "chlorite",
     "compare",
     "fe_ti_oxides",
     "feldspar_liquid",
@@ -91,5 +94,6 @@ __all__ = [
     "solve_pt",
     "titanite",
     "two_pyroxene",
+    "white_mica",
     "zircon",
 ]

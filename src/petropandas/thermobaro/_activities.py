@@ -12,6 +12,8 @@ All functions are vectorised numpy on arrays of cations or mole fractions and ta
 * `holdaway_garnet_polynomials` and `holdaway_plagioclase_polynomials`: the Margules polynomials of the AV garnet
   model of Holdaway (2000) and of plagioclase, as coded in the workbook of Wu et al. (2004); used by Holdaway (2000)
   and Wu et al. (2004).
+* `white_mica_site_variables`, `white_mica_activities_ch2002` and `garnet_py_alm_ch2002`: the white-mica
+  mixing model of Coggon and Holland (2002, appendix) and the garnet activities used with it.
 * `KM_A5` to `KM_A7`: the garnet Margules terms of Kaneko and Miyano (2004), Appendix A5-A7, per cation site.
 """
 
@@ -480,3 +482,173 @@ def kaneko_miyano_margules(
         sum(c * t for c, t in zip(coeffs, terms, strict=True))
         for coeffs in (KM_A5, KM_A6, KM_A7)
     )
+
+
+# -----------------------------------------------------------------------------
+# White mica, Coggon and Holland (2002)
+# -----------------------------------------------------------------------------
+R_KJ = 8.3145e-3  # kJ/(mol K), not printed by Coggon and Holland (assumption)
+_W_PY_ALM_CH02 = 2.5  # kJ, their fit (p. 688)
+
+
+def white_mica_site_variables(
+    si, ti, al, fe2, fe3, mg, na, ca, k=None
+) -> dict[str, np.ndarray]:
+    """The eight composition variables of the Coggon and Holland (2002) white-mica model.
+
+    Args:
+        si, ti, al, fe2, fe3, mg, na, ca: Cations of white mica per 11 oxygens.
+        k: Potassium; not an independent variable (``X_K = 1 - z - na - ca``), accepted for completeness. If
+            given it sets ``z = 1 - na - k - ca``, otherwise the interlayer is taken as full.
+
+    Returns:
+        ``{"x", "y", "z", "na", "ca", "t", "f", "p"}``: Fe²⁺/(Fe²⁺+Mg), Al on one T1 site, interlayer vacancy,
+        Na, Ca, Ti, Fe³⁺ and the trioctahedral excess.
+
+    Examples:
+        >>> from petropandas.thermobaro._activities import white_mica_site_variables
+        >>> v = white_mica_site_variables(3.3, 0.01, 2.4, 0.1, 0.02, 0.25, 0.05, 0.0, 0.9)
+    """
+    si, ti, al, fe2, fe3, mg, na, ca = (
+        np.asarray(v, dtype=float) for v in (si, ti, al, fe2, fe3, mg, na, ca)
+    )
+    femg = fe2 + mg
+    z = 0.0 * si if k is None else 1.0 - na - np.asarray(k, dtype=float) - ca
+    return {
+        "x": np.where(femg > 0, fe2 / np.where(femg > 0, femg, 1.0), 0.0),
+        "y": 2.0 - si / 2.0,
+        "z": z,
+        "na": na,
+        "ca": ca,
+        "t": ti,
+        "f": fe3,
+        "p": si + ti + al + fe2 + fe3 + mg - 6.0,
+    }
+
+
+def white_mica_activities_ch2002(
+    variables: dict,
+    p_kbar: np.ndarray | float,
+    t_k: np.ndarray | float,
+    v_k: float = 0.63,
+) -> dict[str, np.ndarray]:
+    """End-member activities of white mica after Coggon and Holland (2002, appendix pp. 695-696, Table A2).
+
+    Ideal mixing on sites times a van Laar activity coefficient over nine end members (mu, pa, ma, cel, fcel,
+    prl, tmu, fmu, phl). The Al fraction on M2A is ``2y + z - t - ca - p``: the paper prints ``y`` for ``2y``,
+    which does not reproduce its own Table 5.
+
+    Args:
+        variables: Output of `white_mica_site_variables`.
+        p_kbar: Pressure in kbar.
+        t_k: Temperature in K.
+        v_k: Pseudovolume of the potassic end members: 0.63 (appendix) or 0.67 (p. 690). It is also used for
+            phl, for which none is printed.
+
+    Returns:
+        Activities ``{"mu", "pa", "cel", "fcel", "ma", "prl"}``.
+
+    Examples:
+        >>> from petropandas.thermobaro._activities import (
+        ...     white_mica_activities_ch2002, white_mica_site_variables)
+        >>> v = white_mica_site_variables(3.3, 0.01, 2.4, 0.1, 0.02, 0.25, 0.05, 0.0, 0.9)
+        >>> a = white_mica_activities_ch2002(v, 20.0, 873.15)
+        >>> a["cel"]
+    """
+    x, y, z, na, ca, t, f, p = (
+        np.asarray(variables[key], dtype=float)
+        for key in ("x", "y", "z", "na", "ca", "t", "f", "p")
+    )
+    pk = np.asarray(p_kbar, dtype=float)
+    tk = np.asarray(t_k, dtype=float)
+    rest = 1.0 + 3.0 * p + t + ca - 2.0 * y - z
+    prop = {
+        "mu": 2.0 * y - na - 2.0 * ca - 2.0 * t - f - p,
+        "cel": (1.0 - x) * rest - 3.0 * p,
+        "fcel": x * rest,
+        "pa": na,
+        "ma": ca,
+        "prl": z,
+        "tmu": t,
+        "fmu": f,
+        "phl": p,
+    }
+    al_m2a = 2.0 * y + z - t - ca - p
+    femg_m2a = 1.0 - 2.0 * y - z + t + ca + p
+    al_m2b, v_m1, k = 1.0 - f - t - p, 1.0 - p, 1.0 - z - na - ca
+    muscovitic = 4.0 * v_m1 * al_m2a * al_m2b * y * (1.0 - y)
+    celadonitic = v_m1 * femg_m2a * al_m2b * (1.0 - y) ** 2
+    ideal = {
+        "mu": k * muscovitic,
+        "pa": na * muscovitic,
+        "cel": k * (1.0 - x) * celadonitic,
+        "fcel": k * x * celadonitic,
+        "ma": ca * v_m1 * al_m2a * al_m2b * y**2,
+        "prl": z * v_m1 * al_m2a * al_m2b * (1.0 - y) ** 2,
+    }
+    volume = dict.fromkeys(prop, v_k) | {"pa": 0.37, "ma": 0.37, "prl": 0.50}
+    solvus = 10.12 + 0.0034 * tk + 0.353 * pk
+    w = {
+        ("mu", "pa"): solvus,
+        ("mu", "ma"): 30.0,
+        ("mu", "cel"): 0.2 * pk,
+        ("mu", "fcel"): 0.2 * pk,
+        ("mu", "prl"): 20.0 + 0.2 * pk,
+        ("pa", "ma"): 14.5,
+        ("pa", "cel"): 52.0,
+        ("pa", "fcel"): 52.0,
+        ("pa", "prl"): 20.0 + 0.2 * pk,
+        ("ma", "cel"): 30.0,
+        ("ma", "fcel"): 30.0,
+        ("ma", "prl"): 30.0 + 0.2 * pk,
+        ("cel", "prl"): 25.0 + 0.2 * pk,
+        ("fcel", "prl"): 25.0 + 0.2 * pk,
+    }
+    total = sum(prop[e] * volume[e] for e in prop)
+    phi = {e: prop[e] * volume[e] / total for e in prop}
+    out = {}
+    for end, a_ideal in ideal.items():
+        rt_ln_gamma = 0.0
+        for (i, j), w_ij in w.items():
+            q_i = (1.0 if i == end else 0.0) - phi[i]
+            q_j = (1.0 if j == end else 0.0) - phi[j]
+            rt_ln_gamma = rt_ln_gamma - q_i * q_j * w_ij * 2.0 * volume[end] / (
+                volume[i] + volume[j]
+            )
+        out[end] = a_ideal * np.exp(rt_ln_gamma / (R_KJ * tk))
+    return out
+
+
+def garnet_py_alm_ch2002(
+    ca, mg, fe, mn, t_k: np.ndarray | float, model: str = "ch2002"
+) -> dict[str, np.ndarray]:
+    """Pyrope and almandine activities for the Coggon and Holland (2002) equilibria.
+
+    Args:
+        ca, mg, fe, mn: Cations of Ca, Mg, Fe²⁺ and Mn on the X site.
+        t_k: Temperature in K.
+        model: ``"ch2002"`` mixes three sites with only ``W(py-alm) = 2.5 kJ``, the value of their fit, taken per
+            three-cation formula unit (assumption); ``"gs1984"`` uses `garnet_activities_gs1984`; ``"ideal"``
+            is ``X**3``. The paper prescribes no garnet model for natural samples.
+
+    Returns:
+        ``{"Py": ..., "Alm": ...}``.
+
+    Raises:
+        ValueError: For an unknown model.
+    """
+    if model == "gs1984":
+        a = garnet_activities_gs1984(ca, mg, fe, mn, t_k)
+        return {"Py": a["Py"], "Alm": a["Alm"]}
+    if model not in ("ch2002", "ideal"):
+        msg = f"unknown garnet model {model!r}; use 'ch2002', 'gs1984' or 'ideal'"
+        raise ValueError(msg)
+    ca, mg, fe, mn = (np.asarray(v, dtype=float) for v in (ca, mg, fe, mn))
+    total = ca + mg + fe + mn
+    py, alm = mg / total, fe / total
+    w = _W_PY_ALM_CH02 if model == "ch2002" else 0.0
+    rt = R_KJ * np.asarray(t_k, dtype=float)
+    return {
+        "Py": py**3 * np.exp(w * alm * (1.0 - py) / rt),
+        "Alm": alm**3 * np.exp(w * py * (1.0 - alm) / rt),
+    }

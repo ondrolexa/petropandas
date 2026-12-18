@@ -87,6 +87,12 @@ Temperature from the Fe-Mg (or Fe-Ti, edenite-tremolite) exchange between two co
 | Grt-Crd | `KanekoMiyano2004` ★ | `grt`, `crd` | T (needs P) | 650–1050 | 4–12 | Kaneko and Miyano 2004, Lithos 73, 255-269, eq. 13 (garnet terms A5-A7 used once) |
 | Grt-Ms | `WuZhao2006A` ★ | `grt`, `ms` | T (needs P) | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 11a (closed form of the authors' spreadsheet), model A |
 | Grt-Ms | `WuZhao2006B` | `grt`, `ms` | T (needs P) | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 11b (closed form of the authors' spreadsheet), model B |
+| Grt-Ms | `HynesForest1988Eq9` | `grt`, `ms` | T | — | 3–7 | Hynes and Forest 1988, J. metamorphic Geol. 6, 297-309, eq. 9 |
+| Grt-Ms | `HynesForest1988Eq10` | `grt`, `ms` | T (needs P) | — | 3–7 | Hynes and Forest 1988, J. metamorphic Geol. 6, 297-309, eq. 10 |
+| Grt-Phe | `GreenHellman1982Pelitic` ★ | `grt`, `ms` | T (needs P) | 800–1000 | 20–35 | Green and Hellman 1982, Lithos 15, 253-266, p. 263, pelitic compositions with mg about 67 |
+| Grt-Phe | `GreenHellman1982PeliticLowMg` | `grt`, `ms` | T (needs P) | 800–1000 | 20–35 | Green and Hellman 1982, Lithos 15, 253-266, p. 263, pelitic compositions with mg 20-30 |
+| Grt-Phe | `GreenHellman1982Basaltic` | `grt`, `ms` | T (needs P) | 800–1000 | 20–35 | Green and Hellman 1982, Lithos 15, 253-266, p. 263, basaltic compositions with mg about 67 |
+| Grt-Phe | `CoggonHolland2002` | `grt`, `ms` | T (needs P) | — | — | Coggon and Holland 2002, J. metamorphic Geol. 20, 683-696, Table 4 |
 
 ## Solvus thermometers
 
@@ -131,6 +137,8 @@ Pressure from a reaction that transfers mass between phases, such as the GASP eq
 | Grt-Ms-Pl-Qz | `WuZhao2006FeA` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12b (Fe reaction) (closed form of the authors' spreadsheet), model A |
 | Grt-Ms-Pl-Qz | `WuZhao2006MgB` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12c (Mg reaction) (closed form of the authors' spreadsheet), model B |
 | Grt-Ms-Pl-Qz | `WuZhao2006FeB` | `grt`, `ms`, `pl` | P | 450–760 | 0.8–11.1 | Wu and Zhao 2006, J. Petrol. 47, 2357-2368, eq. 12d (Fe reaction) (closed form of the authors' spreadsheet), model B |
+| Grt-Ky-Phe-Qz | `CoggonHolland2002Fe` ★ | `grt`, `ms` | P | — | — | Coggon and Holland 2002, J. metamorphic Geol. 20, 683-696, Table 4 |
+| Grt-Ky-Phe-Qz | `CoggonHolland2002Mg` | `grt`, `ms` | P | — | — | Coggon and Holland 2002, J. metamorphic Geol. 20, 683-696, Table 4 |
 
 ## Single-phase thermobarometers
 
@@ -147,6 +155,11 @@ Pressure or temperature from the composition of one mineral, usually its total A
 | Al-in-Hbl | `Schmidt1992` ★ | `amp` | P | 655–700 | 2.5–13 | Schmidt 1992 (Contrib. Mineral. Petrol. 110, 304-310) as restated by Anderson and Smith 1995, Am. Mineral. 80, 549-559, p. 554 (secondary) |
 | Al-in-Hbl | `JohnsonRutherford1989` | `amp` | P | 720–780 | 2–8 | Johnson and Rutherford 1989 (Geology 17, 837-841) as restated by Anderson and Smith 1995, Am. Mineral. 80, 549-559, p. 554 (secondary) |
 | Al-in-Hbl | `AndersonSmith1995` | `amp` | P | ≤ 800 | 2–13 | Anderson and Smith 1995, Am. Mineral. 80, 549-559, p. 554 (abstract) |
+| Si-in-Phe | `MassonneSchreyer1987` ★ | `ms` | P | 350–700 | 3–24 | Massonne and Schreyer 1987, Contrib. Mineral. Petrol. 96, 212-224 |
+| Si-in-Phe | `KamzolkinEtAl2016` | `ms` | P | ≤ 750 | ≤ 35 | Kamzolkin, Ivanov and Konilov 2016, Geol. Ore Deposits 58, 613-622, eqs. 4 and 5 |
+| Chl-Qz | `BourdelleEtAl2013` ★ | `chl` | T | ≤ 350 | ≤ 4 | Bourdelle et al. 2013, Contrib. Mineral. Petrol. 165, 723-735, eq. 7 |
+| Chl-Qz | `LanariEtAl2014Chl1` | `chl` | T | — | — | Lanari et al. 2014, Contrib. Mineral. Petrol. 167, 968, eq. 38 with the sign corrected |
+| Chl-Qz | `LanariEtAl2014Chl2` | `chl` | T (needs P) | 100–500 | 1–20 | Lanari et al. 2014, Contrib. Mineral. Petrol. 167, 968, eq. 40 with the sign corrected |
 
 ## Mineral-liquid thermobarometers
 
